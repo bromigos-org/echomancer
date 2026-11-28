@@ -44,6 +44,7 @@ from echomancer.scope_purge import (  # noqa: E402
     COMMUNITIES_CYPHER,
     CONTENT_CANDIDATES_CYPHER,
     CONTENT_ENTITIES_CYPHER,
+    CONTENT_RECORDS_CYPHER,
     CONTENT_TOOL_CALLS_CYPHER,
     COUNT_RELATIONS_CYPHER,
     DELETE_BATCH_SIZE,
@@ -53,9 +54,11 @@ from echomancer.scope_purge import (  # noqa: E402
     LINKED_ENTITIES_CYPHER,
     ORPHAN_ENTITIES_CYPHER,
     ORPHAN_IDENTITIES_CYPHER,
+    RECORD_CONTRADICTIONS_CYPHER,
     RESTORABLE_FACTS_CYPHER,
     SCOPE_ENTITIES_CYPHER,
     SCOPED_CANDIDATES_CYPHER,
+    SCOPED_RECORDS_CYPHER,
     STEP_TOOL_CALLS_CYPHER,
     TRACE_STEPS_CYPHER,
     ContentSelector,
@@ -229,6 +232,9 @@ _PLANNER_READS = [
     AFFECTED_CONVERSATIONS_CYPHER,
     ORPHAN_IDENTITIES_CYPHER,
     RESTORABLE_FACTS_CYPHER,
+    SCOPED_RECORDS_CYPHER,
+    CONTENT_RECORDS_CYPHER,
+    RECORD_CONTRADICTIONS_CYPHER,
 ]
 
 
@@ -495,6 +501,191 @@ async def test_space_confined_erase_never_deletes_entities_outright() -> None:
 
     assert plan.entities == set()
     assert plan.entity_candidates == {"4:e:jane"}
+
+
+# --- typed records ----------------------------------------------------------
+
+
+def _history(*actors: str) -> str:
+    return json.dumps(
+        [
+            {
+                "status": "confirmed",
+                "changed_at": "2026-11-01T00:00:00+00:00",
+                "changed_by": actor,
+                "agent_id": "lead",
+            }
+            for actor in actors
+        ],
+    )
+
+
+def _record_row(  # noqa: PLR0913 - one argument per row column.
+    element_id: str,
+    record_id: str,
+    *,
+    tenant_id: str = _TENANT,
+    space_id: str = "acct:1",
+    created_by: str = "contact:1",
+    history: str | None = None,
+) -> JsonObject:
+    return {
+        "element_id": element_id,
+        "id": record_id,
+        "tenant_id": tenant_id,
+        "space_id": space_id,
+        "created_by": created_by,
+        "status_history": history or _history(created_by),
+    }
+
+
+def _contradiction_row(  # noqa: PLR0913 - one argument per row column.
+    element_id: str,
+    *,
+    existing: str = "rec-x",
+    new: str = "rec-y",
+    space_id: str = "acct:1",
+    resolved_by: str | None = None,
+    texts: list[JsonValue] | None = None,
+) -> JsonObject:
+    return {
+        "element_id": element_id,
+        "tenant_id": _TENANT,
+        "space_id": space_id,
+        "existing_record_id": existing,
+        "new_record_id": new,
+        "resolved_by": resolved_by,
+        "texts": texts or ["", "", "", "", "", ""],
+    }
+
+
+@pytest.mark.anyio
+async def test_space_purge_deletes_the_spaces_records_and_contradictions() -> None:
+    reader = FakeQuery(
+        rows={
+            SCOPED_RECORDS_CYPHER: [
+                _record_row("4:r:1", "rec-1"),
+                # Another tenant's row the query should never have returned.
+                _record_row("4:r:2", "rec-2", tenant_id="other-co"),
+                _record_row("4:r:3", "rec-3", space_id="acct:9"),
+            ],
+            RECORD_CONTRADICTIONS_CYPHER: [
+                _contradiction_row("4:c:1"),
+                _contradiction_row("4:c:2", space_id="acct:9"),
+            ],
+        },
+    )
+    plan = await plan_scope_purge(
+        reader, ScopeSelector(tenant_id=_TENANT, space_id="acct:1", user_id=None)
+    )
+    assert plan.typed_records == {"4:r:1": "rec-1"}
+    assert plan.record_contradictions == {"4:c:1"}
+    counts = plan.counts()
+    assert counts.records == 1
+    assert counts.record_contradictions == 1
+    record_reads = [p for q, p in reader.calls if q == SCOPED_RECORDS_CYPHER]
+    assert record_reads == [
+        {
+            "tenant_id": _TENANT,
+            "space_id": "acct:1",
+            "user_id": None,
+            "user_needle": "",
+        },
+    ]
+
+
+@pytest.mark.anyio
+async def test_user_purge_deletes_records_the_user_wrote_or_changed() -> None:
+    reader = FakeQuery(
+        rows={
+            SCOPED_RECORDS_CYPHER: [
+                _record_row("4:r:1", "rec-1"),
+                _record_row(
+                    "4:r:2",
+                    "rec-2",
+                    created_by="lead",
+                    history=_history("lead", "contact:1"),
+                ),
+                # The needle matched a reason, not an actor: kept.
+                _record_row(
+                    "4:r:3",
+                    "rec-3",
+                    created_by="lead",
+                    history=json.dumps(
+                        [{"changed_by": "lead", "reason": 'asked "contact:1"'}],
+                    ),
+                ),
+            ],
+            RECORD_CONTRADICTIONS_CYPHER: [
+                _contradiction_row("4:c:1", existing="rec-1"),
+                _contradiction_row("4:c:2", resolved_by="contact:1"),
+                _contradiction_row("4:c:3", existing="rec-3", new="rec-9"),
+            ],
+        },
+    )
+    plan = await plan_scope_purge(
+        reader, ScopeSelector(tenant_id=_TENANT, space_id=None, user_id="contact:1")
+    )
+    assert plan.typed_records == {"4:r:1": "rec-1", "4:r:2": "rec-2"}
+    assert plan.record_contradictions == {"4:c:1", "4:c:2"}
+    params = next(p for q, p in reader.calls if q == SCOPED_RECORDS_CYPHER)
+    assert params is not None
+    assert params["user_needle"] == '"contact:1"'
+
+
+@pytest.mark.anyio
+async def test_erase_deletes_records_and_contradictions_that_name_a_term() -> None:
+    reader = FakeQuery(
+        rows={
+            CONTENT_RECORDS_CYPHER: [
+                {
+                    "element_id": "4:r:1",
+                    "id": "rec-1",
+                    "tenant_id": _TENANT,
+                    "space_id": "acct:1",
+                    "texts": ["Jane Doe owns the launch.", "", "", "", "", "", "", ""],
+                },
+                {
+                    "element_id": "4:r:2",
+                    "id": "rec-2",
+                    "tenant_id": _TENANT,
+                    "space_id": "acct:2",
+                    "texts": ["The Janet account renewed.", "", "", "", "", "", "", ""],
+                },
+            ],
+            RECORD_CONTRADICTIONS_CYPHER: [
+                _contradiction_row("4:c:1", existing="rec-1"),
+                _contradiction_row(
+                    "4:c:2", texts=["", "", "", "jane doe said so", "", ""]
+                ),
+                _contradiction_row("4:c:3"),
+            ],
+        },
+    )
+    plan = await plan_content_erase(
+        reader,
+        ContentSelector.build(tenant_id=_TENANT, space_id=None, terms=["Jane Doe"]),
+    )
+    assert plan.typed_records == {"4:r:1": "rec-1"}
+    assert plan.record_contradictions == {"4:c:1", "4:c:2"}
+    assert "acct:1" in plan.space_ids
+
+
+@pytest.mark.anyio
+async def test_apply_deletes_contradictions_then_records() -> None:
+    plan = PurgePlan(
+        typed_records={"4:r:1": "rec-1", "4:r:2": "rec-2"},
+        record_contradictions={"4:c:1"},
+    )
+    writer = FakeWriter()
+    counts = await apply_plan(writer, plan)
+    queries = [query for query, _ in writer.writes]
+    assert queries == [
+        delete_nodes_cypher("RecordContradiction"),
+        delete_nodes_cypher("Record"),
+    ]
+    assert counts.records == 2
+    assert counts.record_contradictions == 1
 
 
 # --- apply ----------------------------------------------------------------

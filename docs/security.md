@@ -108,7 +108,7 @@ returns the exact counts the delete would produce and writes nothing.
 
 Both return `{dry_run, counts: {facts, messages, conversations, preferences,
 reasoning_traces, reasoning_steps, tool_calls, entities, relations,
-communities, identities, facts_restored}}`.
+communities, identities, facts_restored, records, record_contradictions}}`.
 
 **What goes.** For a purge: every `Fact`, `Message`, `Preference`,
 `ReasoningTrace`/`ReasoningStep` (with their `ToolCall`s) whose stored scope
@@ -126,6 +126,19 @@ shares is rebuilt in timestamp order; SDK `User` identity nodes left with no
 relationships. A surviving fact whose every superseder was deleted gets
 `valid_to` cleared, because supersession no longer applies to it. Records are
 deleted whole; text is never rewritten.
+
+**Typed records** go too, with their status history (it is a property of the
+record) and their contradictions. A space purge deletes every `Record` and
+`RecordContradiction` of the space. A user purge deletes the records the user
+wrote (`created_by`) and those whose status history names the user as having
+changed them (`changed_by`, read from the parsed history, not a substring),
+the contradictions of any deleted record, and the contradictions the user
+resolved. An erasure deletes the records whose statement, subject, attribute,
+value, source (URI, quote, author), status history (reasons, actors, cited
+sources), metadata or writer names a term, and the contradictions of those
+records or whose subject, attribute, reasons, evidence or resolver names one.
+A surviving record that pointed at a deleted one (`corrects`, `corrected_by`,
+a history `related_id`) keeps the dangling id; reads skip a missing link.
 
 **Matching is exact where it deletes.** Candidates are narrowed in Cypher with
 parameterized metadata fragments or lowercase substrings, then re-checked in
@@ -151,6 +164,30 @@ its own tombstone (`deleted`) semantics; the purge does not touch it.
 in [configuration.md](configuration.md)). A purge is several
 statements, not one transaction: if one fails, the call errors and running it
 again finishes the job (planning re-reads what is left).
+
+## Typed records
+
+`/v1/records` (`ECHOMANCER_RECORDS_ENABLED`, default off; see [records.md](records.md))
+takes the service token only: the federation token and the operator tokens
+are refused. Records are keyed by `tenant_id` and `space_id`:
+
+- the request scope's tenant must be the deployment's (`403` otherwise);
+- every Cypher statement pins both the tenant and the space in its node
+  pattern, and every returned row is checked again in the gateway, so a
+  record in another tenant or space is never returned or changed, even on a
+  Neo4j shared by several deployments. An id outside the scope answers `404`,
+  the same as a missing one;
+- a contradiction only ever compares records of one space;
+- records are never federated: a federated search gets none, and fan-out
+  searches never ask peers for them.
+
+Within a space, records are shared by every user and agent of the space;
+`user_id` and `agent_id` are stored as who wrote or changed a record. Record
+text, quotes, reasons and metadata are redacted before storage and again on
+the way out; source URIs, spans, authors, subjects and attributes lose only
+explicit credential shapes, so a commit hash or document id in a URI stays
+usable. The optional contradiction model check sends the compared records to
+`ECHOMANCER_RECORDS_MODEL` and never runs in `ECHOMANCER_LLM_FREE_SPACES`.
 
 ## Shared-entity read
 

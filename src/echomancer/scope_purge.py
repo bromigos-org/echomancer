@@ -34,11 +34,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from echomancer.json_redaction import JSON_OBJECT_ADAPTER
 from echomancer.models import JsonObject, JsonValue, PurgeCounts
 from echomancer.sdk_client import CypherQuery, GraphWriteQuery
+
+_JSON_LIST_ADAPTER: Final[TypeAdapter[list[JsonValue]]] = TypeAdapter(list[JsonValue])
 
 DELETE_BATCH_SIZE: Final[int] = 500
 
@@ -52,6 +54,10 @@ _STEP: Final[str] = "ReasoningStep"
 _ENTITY: Final[str] = "Entity"
 _TOOL_CALL: Final[str] = "ToolCall"
 _COMMUNITY: Final[str] = "Community"
+# Typed records (echomancer/records.py) keep their scope as top-level
+# properties, not in a metadata JSON string.
+_RECORD: Final[str] = "Record"
+_RECORD_CONTRADICTION: Final[str] = "RecordContradiction"
 
 # Text properties an erasure term is matched against, per label. ``metadata``
 # is included so caller tags (a contact email, an opaque contact reference)
@@ -328,6 +334,71 @@ RETURN count(*) AS count
 """
 
 
+# Typed records written under a scope: by the user (``created_by``), or whose
+# status history names the user as having changed them; the history needle
+# only narrows, the gateway re-checks the parsed history. ``$user_needle`` is
+# the user id as a JSON string, or "" when the purge names no user.
+SCOPED_RECORDS_CYPHER: Final[str] = """
+MATCH (r:Record)
+WHERE r.tenant_id = $tenant_id
+  AND ($space_id IS NULL OR r.space_id = $space_id)
+  AND ($user_id IS NULL OR r.created_by = $user_id
+       OR coalesce(r.status_history, '') CONTAINS $user_needle)
+RETURN elementId(r) AS element_id, r.id AS id, r.tenant_id AS tenant_id,
+       r.space_id AS space_id, r.created_by AS created_by,
+       r.status_history AS status_history
+"""
+
+_RECORD_TEXTS: Final[str] = _texts_expression(
+    "r",
+    (
+        "statement",
+        "subject",
+        "attribute",
+        "value",
+        "source",
+        "status_history",
+        "metadata",
+        "created_by",
+    ),
+)
+
+CONTENT_RECORDS_CYPHER: Final[str] = f"""
+MATCH (r:Record)
+WHERE r.tenant_id = $tenant_id
+  AND ($space_id IS NULL OR r.space_id = $space_id)
+  AND any(needle IN $needles WHERE
+      any(text IN [{_RECORD_TEXTS}] WHERE toLower(text) CONTAINS needle))
+RETURN elementId(r) AS element_id, r.id AS id, r.tenant_id AS tenant_id,
+       r.space_id AS space_id, [{_RECORD_TEXTS}] AS texts
+"""
+
+_CONTRADICTION_TEXTS: Final[str] = _texts_expression(
+    "c",
+    (
+        "subject",
+        "attribute",
+        "reason",
+        "resolution_reason",
+        "resolution_evidence",
+        "resolved_by",
+    ),
+)
+
+# Contradictions of one tenant (and space): the gateway keeps those that name
+# a deleted record, every one of a whole-space purge, those a purged user
+# resolved, and for an erasure those whose text names a term.
+RECORD_CONTRADICTIONS_CYPHER: Final[str] = f"""
+MATCH (c:RecordContradiction)
+WHERE c.tenant_id = $tenant_id
+  AND ($space_id IS NULL OR c.space_id = $space_id)
+RETURN elementId(c) AS element_id, c.tenant_id AS tenant_id,
+       c.space_id AS space_id, c.existing_record_id AS existing_record_id,
+       c.new_record_id AS new_record_id, c.resolved_by AS resolved_by,
+       [{_CONTRADICTION_TEXTS}] AS texts
+"""
+
+
 def delete_nodes_cypher(label: str) -> str:
     """Batched ``DETACH DELETE`` of planned nodes of one label."""
     return f"""
@@ -458,6 +529,9 @@ class PurgePlan:
     relinked_conversations: set[str] = field(default_factory=set)
     orphan_identities: set[str] = field(default_factory=set)
     restorable_facts: set[str] = field(default_factory=set)
+    # Typed records: element id -> record id, and their contradictions.
+    typed_records: dict[str, str] = field(default_factory=dict)
+    record_contradictions: set[str] = field(default_factory=set)
 
     def record_ids(self) -> list[JsonValue]:
         return _ids(
@@ -495,6 +569,8 @@ class PurgePlan:
             communities=len(self.communities),
             identities=len(self.orphan_identities),
             facts_restored=len(self.restorable_facts),
+            records=len(self.typed_records),
+            record_contradictions=len(self.record_contradictions),
         )
 
 
@@ -536,6 +612,7 @@ async def plan_scope_purge(reader: CypherQuery, selector: ScopeSelector) -> Purg
     await _expand_reasoning(reader, plan)
     await _plan_communities(reader, plan, selector.tenant_id, needles=())
     await _plan_derived(reader, plan)
+    await _plan_scoped_records(reader, plan, selector)
     return plan
 
 
@@ -584,6 +661,7 @@ async def plan_content_erase(
         selector=selector,
     )
     await _plan_derived(reader, plan)
+    await _plan_content_records(reader, plan, selector, needles)
     return plan
 
 
@@ -625,6 +703,10 @@ async def apply_plan(writer: GraphWriteQuery, plan: PurgePlan) -> PurgeCounts:
                 "candidate_ids": _ids(*plan.entity_candidates),
             },
         )
+    record_contradictions = await _delete_nodes(
+        writer, _RECORD_CONTRADICTION, plan.record_contradictions
+    )
+    records = await _delete_nodes(writer, _RECORD, set(plan.typed_records))
     identities = 0
     if plan.orphan_identities:
         identities = await _write_count(
@@ -652,6 +734,8 @@ async def apply_plan(writer: GraphWriteQuery, plan: PurgePlan) -> PurgeCounts:
         communities=communities,
         identities=identities,
         facts_restored=restored,
+        records=records,
+        record_contradictions=record_contradictions,
     )
 
 
@@ -844,6 +928,134 @@ async def _plan_derived(reader: CypherQuery, plan: PurgePlan) -> None:
     if fact_ids:
         rows = await reader.cypher(RESTORABLE_FACTS_CYPHER, {"fact_ids": fact_ids})
         plan.restorable_facts.update(_element_ids(rows))
+
+
+async def _plan_scoped_records(
+    reader: CypherQuery,
+    plan: PurgePlan,
+    selector: ScopeSelector,
+) -> None:
+    """Typed records a scope purge deletes, with their contradictions.
+
+    A space purge takes every record of the space. A user purge takes the
+    records the user wrote and the ones whose status history names the user
+    as having changed them: records are deleted whole, never rewritten, so a
+    record that carries the user's id goes with it.
+    """
+    rows = await reader.cypher(
+        SCOPED_RECORDS_CYPHER,
+        {
+            "tenant_id": selector.tenant_id,
+            "space_id": selector.space_id,
+            "user_id": selector.user_id,
+            "user_needle": ""
+            if selector.user_id is None
+            else json.dumps(selector.user_id),
+        },
+    )
+    for row in rows:
+        element_id = _row_text(row, "element_id")
+        if element_id is None or not _record_in_scope(row, selector):
+            continue
+        if selector.user_id is not None and not (
+            row.get("created_by") == selector.user_id
+            or selector.user_id in _history_actors(row)
+        ):
+            continue
+        plan.typed_records[element_id] = _row_text(row, "id") or ""
+        _add_record_space(plan, row)
+    record_ids = set(plan.typed_records.values())
+    whole_space = selector.user_id is None
+    for row in await reader.cypher(
+        RECORD_CONTRADICTIONS_CYPHER,
+        {"tenant_id": selector.tenant_id, "space_id": selector.space_id},
+    ):
+        element_id = _row_text(row, "element_id")
+        if element_id is None or not _record_in_scope(row, selector):
+            continue
+        if (
+            whole_space
+            or _names_record(row, record_ids)
+            or row.get("resolved_by") == selector.user_id
+        ):
+            plan.record_contradictions.add(element_id)
+
+
+async def _plan_content_records(
+    reader: CypherQuery,
+    plan: PurgePlan,
+    selector: ContentSelector,
+    needles: list[JsonValue],
+) -> None:
+    """Typed records and contradictions that name an erasure term."""
+    rows = await reader.cypher(
+        CONTENT_RECORDS_CYPHER,
+        {
+            "tenant_id": selector.tenant_id,
+            "space_id": selector.space_id,
+            "needles": needles,
+        },
+    )
+    for row in rows:
+        element_id = _row_text(row, "element_id")
+        if (
+            element_id is None
+            or not _record_in_content_scope(row, selector)
+            or not selector.names_term(_row_texts(row))
+        ):
+            continue
+        plan.typed_records[element_id] = _row_text(row, "id") or ""
+        _add_record_space(plan, row)
+    record_ids = set(plan.typed_records.values())
+    for row in await reader.cypher(
+        RECORD_CONTRADICTIONS_CYPHER,
+        {"tenant_id": selector.tenant_id, "space_id": selector.space_id},
+    ):
+        element_id = _row_text(row, "element_id")
+        if element_id is None or not _record_in_content_scope(row, selector):
+            continue
+        if _names_record(row, record_ids) or selector.names_term(_row_texts(row)):
+            plan.record_contradictions.add(element_id)
+
+
+def _record_in_scope(row: JsonObject, selector: ScopeSelector) -> bool:
+    return row.get("tenant_id") == selector.tenant_id and (
+        selector.space_id is None or row.get("space_id") == selector.space_id
+    )
+
+
+def _record_in_content_scope(row: JsonObject, selector: ContentSelector) -> bool:
+    return row.get("tenant_id") == selector.tenant_id and (
+        selector.space_id is None or row.get("space_id") == selector.space_id
+    )
+
+
+def _names_record(row: JsonObject, record_ids: set[str]) -> bool:
+    return (
+        row.get("existing_record_id") in record_ids
+        or row.get("new_record_id") in record_ids
+    )
+
+
+def _history_actors(row: JsonObject) -> set[str]:
+    text = _row_text(row, "status_history")
+    if text is None:
+        return set()
+    try:
+        history = _JSON_LIST_ADAPTER.validate_json(text)
+    except ValidationError:
+        return set()
+    return {
+        actor
+        for entry in history
+        if isinstance(entry, dict) and isinstance(actor := entry.get("changed_by"), str)
+    }
+
+
+def _add_record_space(plan: PurgePlan, row: JsonObject) -> None:
+    space_id = _row_text(row, "space_id")
+    if space_id is not None:
+        plan.space_ids.add(space_id)
 
 
 async def _delete_nodes(

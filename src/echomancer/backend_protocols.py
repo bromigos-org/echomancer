@@ -99,6 +99,7 @@ from echomancer.models import (
     SkillProposal,
     SkillUsage,
 )
+from echomancer.records import RecordService
 
 _MEMORY_NOT_FOUND_DETAIL: Final[str] = "memory not found in scope"
 
@@ -243,6 +244,14 @@ class CommunityCapableBackend(Protocol):
 class ScopePurgeBackend(Protocol):
     async def purge_scope(self, request: ScopePurgeRequest) -> ScopePurgeResponse: ...
     async def erase_content(self, request: ScopeEraseRequest) -> ScopeEraseResponse: ...
+
+
+@runtime_checkable
+class RecordsBackend(Protocol):
+    """A backend that keeps typed records (``/v1/records``)."""
+
+    @property
+    def records(self) -> RecordService: ...
 
 
 @runtime_checkable

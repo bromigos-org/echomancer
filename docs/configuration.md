@@ -53,6 +53,9 @@ ECHOMANCER refuses to start until each of these is set to a non-empty value.
 | `ECHOMANCER_AUDIT_READ` | `false` | passed to the memory SDK as its `audit_read` setting and reported in `/v1/diagnostics`. ECHOMANCER's read paths do not call the SDK's read-audit recorder, so no `MemoryReadAudit` node is written today |
 | `ECHOMANCER_MEMORY_EDIT_ENABLED` | `false` | allow `PATCH`/`DELETE /v1/memories/{id}` |
 | `ECHOMANCER_SCOPE_PURGE_ENABLED` | `false` | allow the privacy erasure routes `POST /v1/scope/purge` and `/v1/scope/erase` (hard deletes; see [security.md](security.md#privacy-erasure)) |
+| `ECHOMANCER_RECORDS_ENABLED` | `false` | typed company records under `/v1/records` (decisions, commitments, policies, metrics, experiment results, facts) with required sources, status, corrections and a contradiction queue; on, search and context also return the space's matching records. Off = the routes do not exist (see [records.md](records.md)) |
+| `ECHOMANCER_RECORDS_MODEL_CHECK_ENABLED` | `false` | one structured-output call per record write that judges the pairs the deterministic contradiction rule cannot decide; it can only open contradictions, and failures are ignored |
+| `ECHOMANCER_RECORDS_MODEL` | *(empty = `ECHOMANCER_LLM`)* | model for the record contradiction check |
 | `ECHOMANCER_ENTITY_RELATED_ENABLED` | `false` | register `POST /v1/entities/related` (read operator token): entity names shared across user ids in the tenant; off = the route does not exist (see [security.md](security.md#shared-entity-read)) |
 | `ECHOMANCER_LLM_FREE_SPACES` | `[]` | JSON list of `space_id`s that never call an LLM: reads run as `use_llm=false` whatever the request says, extraction-mode writes (`infer=true`, `/v1/messages`) are refused (see [provider-surface.md](provider-surface.md), "Point-in-time and LLM-free reads") |
 

@@ -77,7 +77,7 @@ degrades to dense-only.
 
 | Area | Modules |
 |---|---|
-| Gateway / app | `main.py`, `routes/` (`system`, `memory_provider`, `operator`, `reasoning`, `events_skills`), `mcp_server.py` |
+| Gateway / app | `main.py`, `routes/` (`system`, `memory_provider`, `operator`, `reasoning`, `events_skills`, `records`), `mcp_server.py` |
 | Policy | `auth.py`, `constant_time.py`, `scope_policy.py`, `ingestion_policy.py`, `redaction.py`, `json_redaction.py` |
 | Orchestration | `backend.py`, `backend_protocols.py`, `context_assembly.py`, `models.py`, `memory_provider.py`, `memory_filters.py` |
 | Write path | `fact_extraction.py`, `extraction_worker.py`, `entity_graph.py`, `event_facts.py`, `dedup_consolidation.py` |
@@ -86,6 +86,7 @@ degrades to dense-only.
 | Store / SDK | `sdk_client.py`, `graph_memory_store.py`, `graph_store.py` |
 | Federation | `federation.py` |
 | Reasoning / skills | `reasoning_support.py`, `skill_registry.py` |
+| Typed records | `records.py` (rules and service), `record_store.py` (Neo4j and in-memory stores), `record_judge.py` (optional contradiction model check), `routes/records.py` |
 | Settings | `settings.py` (+ YAML config loading) |
 
 ## Gateway boundary

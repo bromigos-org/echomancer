@@ -57,6 +57,17 @@ def redact_secrets(value: JsonValue) -> JsonValue:
             return {key: _redact_member(key, item) for key, item in value.items()}
 
 
+def redact_identifier_text(value: str) -> str:
+    """Redact the explicit credential shapes in an identifier-like string.
+
+    For values such as a source URI or a record subject: a commit hash or an
+    opaque document id inside them is not a secret, so the opaque-value
+    heuristic is skipped, while Bearer, ``sk-``, Discord tokens and
+    ``KEY=value`` assignments are still removed.
+    """
+    return _redact_text(value, opaque=False)
+
+
 def is_identifier_key(key: object) -> bool:
     """Whether a member's name marks its value as an identifier.
 
