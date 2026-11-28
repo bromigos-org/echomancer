@@ -286,7 +286,8 @@ uv run pytest -q
 
 The test suite needs no running Neo4j or model. The
 [development guide](docs/development.md) covers single-file test runs, the
-feature-flag pattern and how to measure a change.
+optional tests against a real Neo4j, the feature-flag pattern and how to
+measure a change.
 
 ## Deploy
 
@@ -295,7 +296,8 @@ feature-flag pattern and how to measure a change.
 - [`compose.yaml`](compose.yaml) is a minimal stack for local use. It is not a
   production topology and does not manage secrets.
 - [`ci.yml`](.github/workflows/ci.yml) runs the four gates on every pull request
-  and every push to `main`. A push to `main` also builds
+  and every push to `main`, and a `neo4j` job runs the typed-record queries
+  against a `neo4j:5.26` service container. A push to `main` also builds
   `ghcr.io/bromigos-org/echomancer:sha-<commit>`, scans it with Trivy, then moves
   `:latest` to it. The job summary records the image digest.
 - [`gitleaks.yml`](.github/workflows/gitleaks.yml) scans for secrets on every

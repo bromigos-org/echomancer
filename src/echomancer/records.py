@@ -281,6 +281,17 @@ def _same_slot(new: TypedRecord, existing: TypedRecord) -> bool:
     )
 
 
+def open_pair_key(
+    tenant_id: str,
+    space_id: str,
+    first_record_id: str,
+    second_record_id: str,
+) -> str:
+    """An unambiguous key for an unordered record pair within one space."""
+    low, high = sorted((first_record_id, second_record_id))
+    return json.dumps([tenant_id, space_id, low, high])
+
+
 def allowed_transition(current: RecordStatus, target: RecordStatus) -> bool:
     return target in _ALLOWED_TRANSITIONS[current]
 
@@ -507,6 +518,16 @@ class StoredContradiction:
     contradiction: RecordContradiction
 
     @property
+    def open_pair_key(self) -> str:
+        """The key no two open contradictions of one record pair may share."""
+        return open_pair_key(
+            self.tenant_id,
+            self.contradiction.space_id,
+            self.contradiction.existing_record_id,
+            self.contradiction.new_record_id,
+        )
+
+    @property
     def subject_key(self) -> str:
         return normalize_key(self.contradiction.subject)
 
@@ -594,7 +615,7 @@ class RecordStore(Protocol):
 
     async def create_contradiction(
         self, contradiction: StoredContradiction
-    ) -> None: ...
+    ) -> RecordContradiction: ...
 
     async def get_contradiction(
         self,
@@ -1086,7 +1107,64 @@ class RecordService:
         update: dict[str, object] = {"status": change.status, "status_history": history}
         if corrected_by is not None:
             update["corrected_by"] = corrected_by
+        if change.status not in CURRENT_STATUSES:
+            await self._close_stale(scope, record.record_id, change)
         return record.model_copy(update=update)
+
+    async def _close_stale(
+        self,
+        scope: MemoryScope,
+        record_id: str,
+        change: RecordStatusChange,
+    ) -> None:
+        """Close the open contradictions of a record that is no longer current.
+
+        A contradiction compares two current records; once one is rejected or
+        corrected the dispute no longer applies (a correction is checked on
+        its own). Each is resolved ``no_longer_applies`` by the ``rule``, with
+        the status change as the recorded reason.
+        """
+        rows = await self.store.list_contradictions(
+            scope.tenant_id,
+            scope.space_id,
+            states=[ContradictionState.OPEN],
+            record_ids=[record_id],
+        )
+        if not rows:
+            return
+        why = f"record {record_id} became {change.status.value}"
+        if change.reason:
+            why = f"{why}: {change.reason}"
+        if change.related_id and change.status is RecordStatus.CORRECTED:
+            why = f"{why} (corrected by record {change.related_id})"
+        for stored in rows:
+            closed = await self.store.resolve_contradiction(
+                scope.tenant_id,
+                scope.space_id,
+                stored.contradiction.contradiction_id,
+                ContradictionResolution(
+                    outcome=ContradictionOutcome.NO_LONGER_APPLIES,
+                    resolution_source=ResolutionSource.RULE,
+                    # The status reason is already redacted; the ids are not
+                    # secrets.
+                    resolution_reason=redact_identifier_text(why),
+                    resolution_evidence=change.source,
+                    resolved_by=scope.user_id,
+                    resolved_at=change.changed_at,
+                    correction_record_id=None,
+                ),
+            )
+            if closed:
+                _LOGGER.info(
+                    "record contradiction closed as no longer applying",
+                    extra={
+                        "tenant_id": scope.tenant_id,
+                        "space_id": scope.space_id,
+                        "contradiction_id": stored.contradiction.contradiction_id,
+                        "record_id": record_id,
+                        "status": change.status.value,
+                    },
+                )
 
     async def _write_correction(
         self,
@@ -1171,6 +1249,7 @@ class RecordService:
         if not applied:
             detail = "record status changed concurrently; read it again"
             raise RecordConflictError(detail)
+        await self._close_stale(scope, original.record_id, original_history[-1])
         _LOGGER.info(
             "record corrected",
             extra={
@@ -1251,7 +1330,9 @@ class RecordService:
                         ),
                     )
                 return existing, new, None
-            case ContradictionOutcome.KEEP_BOTH:
+            case (
+                ContradictionOutcome.KEEP_BOTH | ContradictionOutcome.NO_LONGER_APPLIES
+            ):
                 return existing, new, None
             case ContradictionOutcome.CLOSE_EXISTING:
                 corrected, correction = await self._write_correction(
@@ -1312,16 +1393,16 @@ class RecordService:
                 continue
             reason = rule_contradiction(record, other)
             if reason is not None:
-                opened.append(
-                    await self._open(
-                        scope,
-                        new=record,
-                        existing=other,
-                        kind=default_contradiction_kind(record.kind, record.value),
-                        detector=ContradictionDetector.RULE,
-                        reason=reason,
-                    ),
+                item = await self._open(
+                    scope,
+                    new=record,
+                    existing=other,
+                    kind=default_contradiction_kind(record.kind, record.value),
+                    detector=ContradictionDetector.RULE,
+                    reason=reason,
                 )
+                if item is not None:
+                    opened.append(item)
             elif not rule_decidable(record, other) and validity_overlaps(record, other):
                 undecided.append(other)
         opened.extend(await self._model_check(scope, record, undecided))
@@ -1357,16 +1438,16 @@ class RecordService:
             if other is None or verdict.record_id in seen:
                 continue
             seen.add(verdict.record_id)
-            opened.append(
-                await self._open(
-                    scope,
-                    new=record,
-                    existing=other,
-                    kind=verdict.kind,
-                    detector=ContradictionDetector.MODEL,
-                    reason=redacted_text(verdict.reason),
-                ),
+            item = await self._open(
+                scope,
+                new=record,
+                existing=other,
+                kind=verdict.kind,
+                detector=ContradictionDetector.MODEL,
+                reason=redacted_text(verdict.reason),
             )
+            if item is not None:
+                opened.append(item)
         return opened
 
     async def _open(  # noqa: PLR0913 - one argument per contradiction field.
@@ -1378,7 +1459,17 @@ class RecordService:
         kind: ContradictionKind,
         detector: ContradictionDetector,
         reason: str,
-    ) -> RecordContradiction:
+    ) -> RecordContradiction | None:
+        """Open one contradiction; ``None`` when it was not newly opened.
+
+        Race safety (see docs/records.md, "Concurrent writes"): the store
+        keeps at most one open contradiction per record pair (Neo4j: a unique
+        constraint on ``open_pair_key``, taken by ``MERGE``), so two writers
+        that both see the pair open it once. After opening, both records are
+        read again: if either left the current statuses meanwhile, the
+        contradiction is closed at once, so a concurrent reject or correct
+        can never leave a stale one behind.
+        """
         contradiction = RecordContradiction(
             contradiction_id=str(uuid4()),
             space_id=scope.space_id,
@@ -1393,9 +1484,30 @@ class RecordService:
             reason=reason,
             created_at=self._now(),
         )
-        await self.store.create_contradiction(
+        holder = await self.store.create_contradiction(
             StoredContradiction(tenant_id=scope.tenant_id, contradiction=contradiction),
         )
+        if holder.contradiction_id != contradiction.contradiction_id:
+            return None
+        for record_id in (existing.record_id, new.record_id):
+            stored = await self.store.get_record(
+                scope.tenant_id, scope.space_id, record_id
+            )
+            if stored is None or stored.record.status not in CURRENT_STATUSES:
+                last = stored.record.status_history[-1] if stored else None
+                await self._close_stale(
+                    scope,
+                    record_id,
+                    last
+                    or _change(
+                        scope,
+                        status=RecordStatus.REJECTED,
+                        previous=None,
+                        at=self._now(),
+                        reason="the record is gone",
+                    ),
+                )
+                return None
         _LOGGER.info(
             "record contradiction opened",
             extra={
@@ -1569,7 +1681,11 @@ def _require_resolvable(
                     "existing one"
                 )
                 raise RecordRequestError(detail) from error
-        case ContradictionOutcome.KEEP_EXISTING | ContradictionOutcome.KEEP_BOTH:
+        case (
+            ContradictionOutcome.KEEP_EXISTING
+            | ContradictionOutcome.KEEP_BOTH
+            | ContradictionOutcome.NO_LONGER_APPLIES
+        ):
             return
 
 
@@ -1689,14 +1805,21 @@ def _redacted_record(record: TypedRecord) -> TypedRecord:
 
 
 def _redacted_contradiction(item: RecordContradiction) -> RecordContradiction:
+    """Redact a contradiction outbound.
+
+    Its reasons are built from record text that was redacted before storage
+    (or, for a caller's resolution reason, redacted when it was written), and
+    they name record ids, which the opaque-value heuristic would erase; so the
+    outbound pass removes only explicit credential shapes.
+    """
     return item.model_copy(
         update={
             "subject": redact_identifier_text(item.subject),
             "attribute": _redacted_identifier(item.attribute),
-            "reason": redacted_text(item.reason),
+            "reason": redact_identifier_text(item.reason),
             "resolution_reason": None
             if item.resolution_reason is None
-            else redacted_text(item.resolution_reason),
+            else redact_identifier_text(item.resolution_reason),
             "resolution_evidence": _redacted_optional_source(item.resolution_evidence),
         },
     )

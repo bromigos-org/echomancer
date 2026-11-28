@@ -108,7 +108,7 @@ returns the exact counts the delete would produce and writes nothing.
 
 Both return `{dry_run, counts: {facts, messages, conversations, preferences,
 reasoning_traces, reasoning_steps, tool_calls, entities, relations,
-communities, identities, facts_restored}}`.
+communities, identities, facts_restored, records, record_contradictions}}`.
 
 **What goes.** For a purge: every `Fact`, `Message`, `Preference`,
 `ReasoningTrace`/`ReasoningStep` (with their `ToolCall`s) whose stored scope
@@ -127,6 +127,19 @@ relationships. A surviving fact whose every superseder was deleted gets
 `valid_to` cleared, because supersession no longer applies to it. Records are
 deleted whole; text is never rewritten.
 
+**Typed records** go too, with their status history (it is a property of the
+record) and their contradictions. A space purge deletes every `Record` and
+`RecordContradiction` of the space. A user purge deletes the records the user
+wrote (`created_by`) and those whose status history names the user as having
+changed them (`changed_by`, read from the parsed history, not a substring),
+the contradictions of any deleted record, and the contradictions the user
+resolved. An erasure deletes the records whose statement, subject, attribute,
+value, source (URI, quote, author), status history (reasons, actors, cited
+sources), metadata or writer names a term, and the contradictions of those
+records or whose subject, attribute, reasons, evidence or resolver names one.
+A surviving record that pointed at a deleted one (`corrects`, `corrected_by`,
+a history `related_id`) keeps the dangling id; reads skip a missing link.
+
 **Matching is exact where it deletes.** Candidates are narrowed in Cypher with
 parameterized metadata fragments or lowercase substrings, then re-checked in
 the gateway before anything is deleted: the stored top-level
@@ -144,9 +157,7 @@ or `content erase planned|applied`, with the tenant, the selector (space,
 user), `request_id`, and every count. Erasure terms are never logged or
 echoed back; pass the privacy-request id as `request_id` to correlate.
 
-**Not covered.** Typed records (`Record`, `RecordContradiction`) are not
-deleted by a purge or an erasure yet; they are append-only business records
-of a space. The structured events graph (`/v1/events`: `GraphNode`,
+**Not covered.** The structured events graph (`/v1/events`: `GraphNode`,
 `Event` and the Discord-shaped `Channel`/`Guild` nodes) has no `space_id` and
 its own tombstone (`deleted`) semantics; the purge does not touch it.
 `MemoryReadAudit` nodes are not written by ECHOMANCER (see `ECHOMANCER_AUDIT_READ`

@@ -6,6 +6,7 @@ confirmed record, corrected and rejected records drop out of reads unless
 history is asked for, and nothing crosses a tenant or a space.
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,7 @@ from echomancer.models import (
     ContradictionState,
     MemoryScope,
     MemoryVisibility,
+    RecordContradiction,
     RecordCorrectRequest,
     RecordCreateRequest,
     RecordExportRequest,
@@ -31,6 +33,7 @@ from echomancer.models import (
     RecordListRequest,
     RecordSource,
     RecordStatus,
+    RecordStatusChange,
     RecordStatusRequest,
     RecordValue,
     ResolutionSource,
@@ -38,15 +41,18 @@ from echomancer.models import (
 )
 from echomancer.record_store import InMemoryRecordStore
 from echomancer.records import (
+    ContradictionResolution,
     JudgedContradiction,
     RecordConflictError,
     RecordNotFoundError,
     RecordRequestError,
     RecordService,
+    StoredContradiction,
     StoredRecord,
     default_contradiction_kind,
     export_filename,
     fuse_record_rankings,
+    open_pair_key,
     record_as_of,
     render_record_line,
     rule_contradiction,
@@ -720,17 +726,328 @@ async def test_a_contradiction_resolves_once() -> None:
 
 
 @pytest.mark.anyio
-async def test_keep_new_is_refused_once_the_new_record_is_gone() -> None:
+async def test_rejecting_a_record_closes_its_open_contradictions() -> None:
     service = _service()
-    _existing_id, new_id, contradiction_id = await _conflict(service)
-    _ = await service.set_status(
+    existing_id, new_id, contradiction_id = await _conflict(service)
+    rejected = await service.set_status(
         new_id,
-        RecordStatusRequest(scope=_scope(), status=RecordStatus.REJECTED, reason="no"),
+        RecordStatusRequest(
+            scope=_scope(user_id="founder"),
+            status=RecordStatus.REJECTED,
+            reason="the email was a draft",
+        ),
     )
-    with pytest.raises(RecordConflictError, match="new record"):
+    assert rejected.record.open_contradictions == []
+    closed = await service.list_contradictions(
+        ContradictionListRequest(scope=_scope(), state=[ContradictionState.RESOLVED]),
+    )
+    [item] = closed.results
+    assert item.contradiction_id == contradiction_id
+    assert item.outcome is ContradictionOutcome.NO_LONGER_APPLIES
+    assert item.resolution_source is ResolutionSource.RULE
+    assert item.resolved_by == "founder"
+    assert item.resolution_reason == (
+        f"record {new_id} became rejected: the email was a draft"
+    )
+    assert (
+        await service.list_contradictions(ContradictionListRequest(scope=_scope()))
+    ).total == 0
+    # A resolve after the fact is refused: it was closed for a recorded reason.
+    with pytest.raises(RecordConflictError, match="already resolved"):
         _ = await service.resolve_contradiction(
             contradiction_id, _resolve(ContradictionOutcome.KEEP_NEW)
         )
+    assert existing_id != new_id
+
+
+@pytest.mark.anyio
+async def test_correcting_a_record_closes_its_contradictions_and_rechecks() -> None:
+    service = _service()
+    existing_id, new_id, contradiction_id = await _conflict(service)
+    # Correcting the existing record to the same new value settles it: the
+    # old dispute closes and the correction agrees with the new record.
+    corrected = await service.correct(
+        existing_id,
+        RecordCorrectRequest(
+            scope=_scope(),
+            source=_source("Refunds within 14 days, as of the email."),
+            reason="the policy was updated",
+            value=RecordValue(value=14, unit="days"),
+        ),
+    )
+    assert corrected.contradictions == []
+    got = await service.get(RecordGetRequest(scope=_scope(), record_id=new_id))
+    [item] = got.contradictions
+    assert item.contradiction_id == contradiction_id
+    assert item.outcome is ContradictionOutcome.NO_LONGER_APPLIES
+    assert item.resolution_reason is not None
+    assert f"corrected by record {corrected.record.record_id}" in item.resolution_reason
+    # Correcting it to yet another value re-opens a dispute, on the correction.
+    again = await service.correct(
+        corrected.record.record_id,
+        RecordCorrectRequest(
+            scope=_scope(),
+            source=_source("Actually 21 days."),
+            reason="misread",
+            value=RecordValue(value=21, unit="days"),
+            valid_from="2026-11-01",
+        ),
+    )
+    assert again.contradictions == []  # the new record is proposed, not confirmed
+    confirmed = await service.set_status(
+        new_id,
+        RecordStatusRequest(scope=_scope(), status=RecordStatus.CONFIRMED, reason="ok"),
+    )
+    assert [c.existing_record_id for c in confirmed.contradictions] == [
+        again.record.record_id,
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_resolution_closes_the_losing_records_other_contradictions() -> None:
+    service = _service()
+    first = (await service.create(_create(status=RecordStatus.CONFIRMED))).record
+    second = await service.create(
+        _create(
+            status=RecordStatus.CONFIRMED, value=RecordValue(value=45, unit="days")
+        ),
+    )
+    new = await service.create(_create(value=RecordValue(value=14, unit="days")))
+    assert len(new.contradictions) == 2
+    keep_first = next(
+        c for c in new.contradictions if c.existing_record_id == first.record_id
+    )
+    _ = await service.resolve_contradiction(
+        keep_first.contradiction_id, _resolve(ContradictionOutcome.KEEP_EXISTING)
+    )
+    open_items = await service.list_contradictions(
+        ContradictionListRequest(scope=_scope())
+    )
+    # Only the first/second dispute (opened when second was confirmed) is left.
+    assert [(c.existing_record_id, c.new_record_id) for c in open_items.results] == [
+        (first.record_id, second.record.record_id),
+    ]
+
+
+def test_callers_cannot_use_the_service_outcome() -> None:
+    with pytest.raises(ValidationError, match="set by the service"):
+        _ = ContradictionResolveRequest(
+            scope=_scope(), outcome=ContradictionOutcome.NO_LONGER_APPLIES, reason="x"
+        )
+    with pytest.raises(ValidationError, match="set by the service"):
+        _ = ContradictionResolveRequest(
+            scope=_scope(),
+            outcome=ContradictionOutcome.KEEP_BOTH,
+            reason="x",
+            resolution_source=ResolutionSource.RULE,
+        )
+
+
+# --- concurrent writes ------------------------------------------------------
+
+
+@dataclass(slots=True)
+class YieldingStore:
+    """The in-memory store, yielding to the event loop around every call.
+
+    ``asyncio.gather`` then interleaves two service calls statement by
+    statement, the way two requests interleave against Neo4j.
+    """
+
+    inner: InMemoryRecordStore = field(default_factory=InMemoryRecordStore)
+
+    async def create_record(self, record: StoredRecord) -> None:
+        await asyncio.sleep(0)
+        await self.inner.create_record(record)
+
+    async def create_correction(
+        self,
+        record: StoredRecord,
+        *,
+        original_id: str,
+        expected_status: RecordStatus,
+        original_history: Sequence[RecordStatusChange],
+    ) -> bool:
+        await asyncio.sleep(0)
+        return await self.inner.create_correction(
+            record,
+            original_id=original_id,
+            expected_status=expected_status,
+            original_history=original_history,
+        )
+
+    async def get_record(
+        self, tenant_id: str, space_id: str, record_id: str
+    ) -> StoredRecord | None:
+        await asyncio.sleep(0)
+        return await self.inner.get_record(tenant_id, space_id, record_id)
+
+    async def list_records(  # noqa: PLR0913 - mirrors the store.
+        self,
+        tenant_id: str,
+        space_id: str,
+        *,
+        subject_key: str | None = None,
+        kind: RecordKind | None = None,
+        attribute_key: str | None = None,
+        record_ids: Sequence[str] | None = None,
+        limit: int = 2000,
+    ) -> list[StoredRecord]:
+        await asyncio.sleep(0)
+        return await self.inner.list_records(
+            tenant_id,
+            space_id,
+            subject_key=subject_key,
+            kind=kind,
+            attribute_key=attribute_key,
+            record_ids=record_ids,
+            limit=limit,
+        )
+
+    async def update_status(  # noqa: PLR0913 - mirrors the store.
+        self,
+        tenant_id: str,
+        space_id: str,
+        record_id: str,
+        *,
+        expected: RecordStatus,
+        status: RecordStatus,
+        history: Sequence[RecordStatusChange],
+        corrected_by: str | None = None,
+    ) -> bool:
+        await asyncio.sleep(0)
+        return await self.inner.update_status(
+            tenant_id,
+            space_id,
+            record_id,
+            expected=expected,
+            status=status,
+            history=history,
+            corrected_by=corrected_by,
+        )
+
+    async def dense_candidates(
+        self,
+        tenant_id: str,
+        space_id: str,
+        embedding: Sequence[float],
+        statuses: Sequence[RecordStatus] | None,
+        limit: int,
+    ) -> list[StoredRecord]:
+        await asyncio.sleep(0)
+        return await self.inner.dense_candidates(
+            tenant_id, space_id, embedding, statuses, limit
+        )
+
+    async def lexical_candidates(
+        self,
+        tenant_id: str,
+        space_id: str,
+        text: str,
+        statuses: Sequence[RecordStatus] | None,
+        limit: int,
+    ) -> list[StoredRecord]:
+        await asyncio.sleep(0)
+        return await self.inner.lexical_candidates(
+            tenant_id, space_id, text, statuses, limit
+        )
+
+    async def create_contradiction(
+        self, contradiction: StoredContradiction
+    ) -> RecordContradiction:
+        await asyncio.sleep(0)
+        return await self.inner.create_contradiction(contradiction)
+
+    async def get_contradiction(
+        self, tenant_id: str, space_id: str, contradiction_id: str
+    ) -> StoredContradiction | None:
+        await asyncio.sleep(0)
+        return await self.inner.get_contradiction(tenant_id, space_id, contradiction_id)
+
+    async def list_contradictions(  # noqa: PLR0913 - mirrors the store.
+        self,
+        tenant_id: str,
+        space_id: str,
+        *,
+        states: Sequence[ContradictionState] | None = None,
+        subject_key: str | None = None,
+        record_ids: Sequence[str] | None = None,
+        limit: int = 2000,
+    ) -> list[StoredContradiction]:
+        await asyncio.sleep(0)
+        return await self.inner.list_contradictions(
+            tenant_id,
+            space_id,
+            states=states,
+            subject_key=subject_key,
+            record_ids=record_ids,
+            limit=limit,
+        )
+
+    async def resolve_contradiction(
+        self,
+        tenant_id: str,
+        space_id: str,
+        contradiction_id: str,
+        resolution: ContradictionResolution,
+    ) -> bool:
+        await asyncio.sleep(0)
+        return await self.inner.resolve_contradiction(
+            tenant_id, space_id, contradiction_id, resolution
+        )
+
+
+def _yielding_service(store: YieldingStore) -> RecordService:
+    return RecordService(store=store, clock=TickingClock())
+
+
+@pytest.mark.anyio
+async def test_two_concurrent_conflicting_writes_open_exactly_one_contradiction() -> (
+    None
+):
+    for _round in range(5):
+        store = YieldingStore()
+        service = _yielding_service(store)
+        first, second = await asyncio.gather(
+            service.create(_create(status=RecordStatus.CONFIRMED)),
+            service.create(
+                _create(
+                    status=RecordStatus.CONFIRMED,
+                    value=RecordValue(value=14, unit="days"),
+                ),
+            ),
+        )
+        # Each write commits before it reads, so at least one sees the
+        # other; the open-pair key keeps it to one contradiction.
+        listed = await service.list_contradictions(
+            ContradictionListRequest(scope=_scope())
+        )
+        assert listed.total == 1
+        assert len(first.contradictions) + len(second.contradictions) == 1
+
+
+@pytest.mark.anyio
+async def test_a_concurrent_reject_never_leaves_a_stale_contradiction() -> None:
+    store = YieldingStore()
+    service = _yielding_service(store)
+    existing = (await service.create(_create(status=RecordStatus.CONFIRMED))).record
+    _ = await asyncio.gather(
+        service.create(_create(value=RecordValue(value=14, unit="days"))),
+        service.set_status(
+            existing.record_id,
+            RecordStatusRequest(
+                scope=_scope(), status=RecordStatus.REJECTED, reason="x"
+            ),
+        ),
+    )
+    listed = await service.list_contradictions(ContradictionListRequest(scope=_scope()))
+    assert listed.total == 0
+
+
+def test_the_open_pair_key_is_unordered_and_scoped() -> None:
+    assert open_pair_key("t", "s", "a", "b") == open_pair_key("t", "s", "b", "a")
+    assert open_pair_key("t", "s", "a", "b") != open_pair_key("t", "other", "a", "b")
+    assert open_pair_key("t|s", "x", "a", "b") != open_pair_key("t", "s|x", "a", "b")
 
 
 # --- the model check ------------------------------------------------------

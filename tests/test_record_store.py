@@ -343,13 +343,21 @@ async def test_compare_and_set_writes_report_whether_they_applied() -> None:
 async def test_contradictions_write_and_resolve_with_parameters() -> None:
     client = FakeClient()
     store = _store(client)
-    await store.create_contradiction(
-        StoredContradiction(tenant_id=_TENANT, contradiction=_contradiction()),
-    )
+    stored = StoredContradiction(tenant_id=_TENANT, contradiction=_contradiction())
+    with pytest.raises(RuntimeError, match="no row"):
+        _ = await store.create_contradiction(stored)
+    client.graph.rows[CREATE_CONTRADICTION_CYPHER] = [
+        {"contradiction": contradiction_properties(stored)},
+    ]
+    holder = await store.create_contradiction(stored)
+    assert holder == stored.contradiction
     statement, params = client.graph.writes[-1]
     assert statement == CREATE_CONTRADICTION_CYPHER
-    assert params["existing_record_id"] == "r-1"
-    assert params["new_record_id"] == "r-2"
+    assert params["open_pair_key"] == stored.open_pair_key
+    assert params["open_pair_key"] == '["example-co", "records", "r-1", "r-2"]'
+    props = params["props"]
+    assert isinstance(props, dict)
+    assert props["open_pair_key"] == stored.open_pair_key
     resolution = ContradictionResolution(
         outcome=ContradictionOutcome.KEEP_EXISTING,
         resolution_source=ResolutionSource.OWNER,
@@ -364,6 +372,7 @@ async def test_contradictions_write_and_resolve_with_parameters() -> None:
     assert written == resolution_properties(resolution)
     assert isinstance(written, dict)
     assert written["state"] == "resolved"
+    assert written["open_pair_key"] is None
     assert written["resolution_source"] == "owner"
 
 

@@ -107,8 +107,50 @@ resolve one with `POST /v1/records/contradictions/{id}/resolve`:
 
 Each resolution records `resolution_source` (`review` for a review step or
 agent, `owner` for a person), the reason, who resolved it and when. A
-contradiction resolves once. Rejecting or correcting one of its records some
-other way does not close it, so resolve it with `keep_both` afterwards.
+contradiction resolves once.
+
+A contradiction compares two current records. When either of them is
+rejected or corrected, by the status route, a correction, or another
+contradiction's resolution, ECHOMANCER closes its open contradictions with
+outcome `no_longer_applies`, `resolution_source: "rule"`, the user who made
+the change, and the change as the reason (for example `record ... became
+rejected: the email was a draft`). A correction is then checked on its own,
+so a dispute that still holds opens again against the correction. Callers
+cannot set `no_longer_applies` or `rule` themselves.
+
+### Concurrent writes
+
+Two agents can write conflicting records at the same moment. The check is
+race-safe without a lock around the whole write:
+
+1. **Write, then read.** Every write (create, confirm, correct) is committed
+   before the check reads the space's confirmed records. Of two concurrent
+   conflicting writes, the one whose check runs second always sees the
+   other's committed record, so the pair is never missed.
+2. **One open contradiction per pair.** Both checks may see the pair. Each
+   open contradiction carries an `open_pair_key` (tenant, space and the two
+   record ids, unordered) under a Neo4j unique constraint, and the write is
+   a `MERGE` on it, which takes a lock: the second writer gets the existing
+   contradiction instead of a duplicate. The key is removed when the
+   contradiction is resolved, so the same pair can be disputed again later.
+3. **No stale disputes.** After opening a contradiction, both records are
+   read again; if either was rejected or corrected meanwhile, the
+   contradiction is closed at once. The reject or correct itself closes the
+   contradictions it can see, so between the two every interleaving ends
+   with none left open for a record that is no longer current.
+
+This relies on Neo4j's read-committed isolation and on each statement
+committing before the next starts, which is how the memory SDK runs them.
+
+## Privacy
+
+The privacy erasure routes cover records. `POST /v1/scope/purge` with a
+`space_id` deletes the space's records and contradictions; with a `user_id`
+it deletes the records that user wrote or changed, with their
+contradictions. `POST /v1/scope/erase` deletes the records and
+contradictions that name a term anywhere in their text, source, history or
+metadata. Records are deleted whole, history included. See
+[security.md](security.md#privacy-erasure).
 
 ## Reading records
 

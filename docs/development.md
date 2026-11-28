@@ -48,6 +48,22 @@ ECHOMANCER_WRITE_OPERATOR_TOKEN=x ECHOMANCER_ADMIN_OPERATOR_TOKEN=x \
   uv run pytest tests/test_long_term_context.py -q
 ```
 
+`tests/test_records_neo4j.py` runs the typed-record store and the privacy
+erasure of records against a real Neo4j. It is skipped unless
+`ECHOMANCER_TEST_NEO4J_URI` is set; CI's `neo4j` job runs it against a
+`neo4j:5.26` service container. Locally:
+
+```bash
+docker run -d --rm --name echomancer-test-neo4j -p 127.0.0.1:7687:7687 \
+  -e NEO4J_AUTH=neo4j/test-password neo4j:5.26
+ECHOMANCER_TEST_NEO4J_URI=bolt://127.0.0.1:7687 \
+ECHOMANCER_TEST_NEO4J_PASSWORD=test-password \
+  uv run pytest -q tests/test_records_neo4j.py
+docker stop echomancer-test-neo4j
+```
+
+Each test writes under its own random tenant and deletes it afterwards.
+
 `tests/conftest.py` opts the suite out of the auto-loaded default config so tests
 exercise features over the clean, code-default baseline; a test that needs a
 config sets `ECHOMANCER_CONFIG_FILE` itself.

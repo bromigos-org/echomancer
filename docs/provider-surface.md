@@ -222,7 +222,10 @@ with the confirmed records of the same space, subject and kind. The rule
 opens a contradiction when both name the same `attribute` and value `period`,
 their validity overlaps (half-open intervals, a missing bound is open), and
 their values differ (numbers numerically, text case- and space-insensitively,
-the unit included). A pair gets at most one open contradiction. With
+the unit included). A pair gets at most one open contradiction, enforced by a
+unique `open_pair_key` and a `MERGE`, and every write commits before its check
+reads, so concurrent conflicting writes are never both missed (see
+[records.md](records.md#concurrent-writes)). With
 `ECHOMANCER_RECORDS_MODEL_CHECK_ENABLED`, pairs the rule cannot decide (either
 record lacks an attribute, or a value under a shared attribute) and whose
 validity overlaps are judged by one structured-output call
@@ -248,6 +251,11 @@ Body: `{scope, outcome: "keep_existing"|"keep_new"|"keep_both"|"close_existing",
   has a `valid_from` after the existing one's; `409` if the existing record
   is no longer current.
 - `keep_both`: no record changes.
+
+`no_longer_applies` and `resolution_source: "rule"` are refused here (`422`):
+the service sets them when it closes a contradiction because one of its records
+was rejected or corrected (by any route, including another resolution), with
+the change as the `resolution_reason` and its author as `resolved_by`.
 
 A contradiction resolves once (`409` after). Status changes made by a
 resolution carry the contradiction id in `related_id`.

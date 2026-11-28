@@ -173,9 +173,11 @@ shares the space's records. `created_by` (the writer's `user_id`) and
 (`time_varying` or `fixed`), `state` (`open` or `resolved`), `subject`,
 `subject_key`, `record_kind`, `attribute`, `existing_record_id`,
 `new_record_id`, `detected_by` (`rule` or `model`), `reason`, `created_at`,
-and once resolved `outcome`, `resolution_source` (`review` or `owner`),
-`resolution_reason`, `resolution_evidence` (JSON source), `resolved_by`,
-`resolved_at`, `correction_record_id`.
+`open_pair_key` while open (see below), and once resolved `outcome`
+(`keep_existing`, `keep_new`, `keep_both`, `close_existing`, or
+`no_longer_applies` when the service closed it), `resolution_source`
+(`review`, `owner` or `rule`), `resolution_reason`, `resolution_evidence`
+(JSON source), `resolved_by`, `resolved_at`, `correction_record_id`.
 
 | Relationship | Pattern | Meaning |
 |---|---|---|
@@ -183,7 +185,11 @@ and once resolved `outcome`, `resolution_source` (`review` or `owner`),
 | `CONTRADICTS` | `Record` → `Record` | `(new)-[:CONTRADICTS {contradiction_id}]->(existing)` |
 
 **Indexes**, created idempotently on first use: the unique constraints on
-`Record.id` and `RecordContradiction.id`, a range index on
+`Record.id` and `RecordContradiction.id`; the unique constraint
+`record_contradiction_open_pair` on `RecordContradiction.open_pair_key`, the
+JSON list `[tenant_id, space_id, lower record id, higher record id]` set while
+a contradiction is open and removed on resolution, which keeps one open
+contradiction per record pair under concurrent writes; a range index on
 `Record(tenant_id, space_id, subject_key)`, one on
 `RecordContradiction(tenant_id, space_id, state)`, and the full-text index
 `record_text_fulltext` over `statement`, `subject` and `attribute`. The dense

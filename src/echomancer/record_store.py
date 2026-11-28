@@ -67,6 +67,10 @@ RECORD_SCHEMA_CYPHER: Final[tuple[str, ...]] = (
         "FOR (c:RecordContradiction) REQUIRE c.id IS UNIQUE"
     ),
     (
+        "CREATE CONSTRAINT record_contradiction_open_pair IF NOT EXISTS "
+        "FOR (c:RecordContradiction) REQUIRE c.open_pair_key IS UNIQUE"
+    ),
+    (
         "CREATE INDEX record_scope_subject IF NOT EXISTS "
         "FOR (r:Record) ON (r.tenant_id, r.space_id, r.subject_key)"
     ),
@@ -168,15 +172,23 @@ _CONTRADICTION_PROJECTION: Final[str] = """c {
     .resolution_evidence, .resolved_by, .resolved_at, .correction_record_id
 }"""
 
-CREATE_CONTRADICTION_CYPHER: Final[str] = """
-CREATE (c:RecordContradiction)
-SET c = $props
+# At most one open contradiction per record pair: open_pair_key is unique
+# (constraint record_contradiction_open_pair), set while the contradiction is
+# open and removed when it is resolved, and MERGE on a uniquely constrained
+# property takes a lock, so two writers that both see the pair get one node.
+# The edge uses the stored roles, so a writer that found the pair the other
+# way round adds nothing.
+CREATE_CONTRADICTION_CYPHER: Final[str] = f"""
+MERGE (c:RecordContradiction {{open_pair_key: $open_pair_key}})
+ON CREATE SET c += $props
 WITH c
-MATCH (existing:Record {id: $existing_record_id, tenant_id: $tenant_id,
-                        space_id: $space_id})
-MATCH (new:Record {id: $new_record_id, tenant_id: $tenant_id,
-                   space_id: $space_id})
-MERGE (new)-[:CONTRADICTS {contradiction_id: c.id}]->(existing)
+OPTIONAL MATCH (existing:Record {{id: c.existing_record_id, tenant_id: $tenant_id,
+                                 space_id: $space_id}})
+OPTIONAL MATCH (new:Record {{id: c.new_record_id, tenant_id: $tenant_id,
+                            space_id: $space_id}})
+FOREACH (_ IN CASE WHEN existing IS NULL OR new IS NULL THEN [] ELSE [1] END |
+    MERGE (new)-[:CONTRADICTS {{contradiction_id: c.id}}]->(existing))
+RETURN {_CONTRADICTION_PROJECTION} AS contradiction
 """
 
 GET_CONTRADICTION_CYPHER: Final[str] = f"""
@@ -267,6 +279,7 @@ def contradiction_properties(stored: StoredContradiction) -> dict[str, JsonValue
         "detected_by": item.detected_by.value,
         "reason": item.reason,
         "created_at": item.created_at,
+        "open_pair_key": stored.open_pair_key,
     }
 
 
@@ -274,6 +287,8 @@ def resolution_properties(resolution: ContradictionResolution) -> dict[str, Json
     evidence = resolution.resolution_evidence
     return {
         "state": ContradictionState.RESOLVED.value,
+        # Frees the pair: a later disagreement may open a new contradiction.
+        "open_pair_key": None,
         "outcome": resolution.outcome.value,
         "resolution_source": resolution.resolution_source.value,
         "resolution_reason": resolution.resolution_reason,
@@ -555,18 +570,25 @@ class Neo4jRecordStore:
             return []
         return _scoped_records(rows, tenant_id, space_id)
 
-    async def create_contradiction(self, contradiction: StoredContradiction) -> None:
+    async def create_contradiction(
+        self, contradiction: StoredContradiction
+    ) -> RecordContradiction:
         item = contradiction.contradiction
-        _ = await self._write(
+        rows = await self._write(
             CREATE_CONTRADICTION_CYPHER,
             {
+                "open_pair_key": contradiction.open_pair_key,
                 "props": contradiction_properties(contradiction),
                 "tenant_id": contradiction.tenant_id,
                 "space_id": item.space_id,
-                "existing_record_id": item.existing_record_id,
-                "new_record_id": item.new_record_id,
             },
         )
+        for row in rows:
+            stored = stored_contradiction_from_row(row)
+            if stored is not None and stored.tenant_id == contradiction.tenant_id:
+                return stored.contradiction
+        detail = "record contradiction write returned no row"
+        raise RuntimeError(detail)
 
     async def get_contradiction(
         self,
@@ -831,10 +853,20 @@ class InMemoryRecordStore:
         scored.sort(key=lambda item: item[0], reverse=True)
         return [stored for _score, stored in scored[:limit]]
 
-    async def create_contradiction(self, contradiction: StoredContradiction) -> None:
+    async def create_contradiction(
+        self, contradiction: StoredContradiction
+    ) -> RecordContradiction:
+        key = contradiction.open_pair_key
+        for stored in self.contradictions.values():
+            if (
+                stored.contradiction.state is ContradictionState.OPEN
+                and stored.open_pair_key == key
+            ):
+                return stored.contradiction
         self.contradictions[contradiction.contradiction.contradiction_id] = (
             contradiction
         )
+        return contradiction.contradiction
 
     async def get_contradiction(
         self,

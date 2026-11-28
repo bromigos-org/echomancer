@@ -1204,6 +1204,10 @@ class PurgeCounts(ContractModel):
     communities: int = 0
     identities: int = 0
     facts_restored: int = 0
+    # Typed records (the record nodes, their status history with them) and
+    # record contradictions.
+    records: int = 0
+    record_contradictions: int = 0
 
 
 class ScopePurgeResponse(ContractModel):
@@ -1350,11 +1354,16 @@ class ContradictionOutcome(StrEnum):
     KEEP_NEW = "keep_new"
     KEEP_BOTH = "keep_both"
     CLOSE_EXISTING = "close_existing"
+    # Set by the service, not a caller: one of the two records was rejected
+    # or corrected, so the dispute no longer applies.
+    NO_LONGER_APPLIES = "no_longer_applies"
 
 
 class ResolutionSource(StrEnum):
     REVIEW = "review"
     OWNER = "owner"
+    # The service closed it (a record left the current statuses).
+    RULE = "rule"
 
 
 class ContradictionDetector(StrEnum):
@@ -1720,6 +1729,16 @@ class ContradictionResolveRequest(ContractModel):
     @classmethod
     def _reason(cls, value: str) -> str:
         return _non_blank(value, "reason")
+
+    @model_validator(mode="after")
+    def _caller_outcomes_only(self) -> Self:
+        if self.outcome is ContradictionOutcome.NO_LONGER_APPLIES:
+            detail = "no_longer_applies is set by the service, not a caller"
+            raise ValueError(detail)
+        if self.resolution_source is ResolutionSource.RULE:
+            detail = "resolution_source rule is set by the service, not a caller"
+            raise ValueError(detail)
+        return self
 
 
 class ContradictionResolveResponse(ContractModel):
