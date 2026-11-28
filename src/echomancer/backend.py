@@ -24,6 +24,7 @@ from echomancer.backend_protocols import (
     MemoryBackend,
     MemoryNotFoundError,
     RecallFilteringBackend,
+    RecordsBackend,
     ScopePurgeBackend,
 )
 from echomancer.bridge_traversal import (
@@ -476,6 +477,9 @@ from echomancer.recall_filter import (
     RecallFilter,
     keep_relevant_candidates,
 )
+from echomancer.record_judge import LiteLLMContradictionJudge
+from echomancer.record_store import Neo4jRecordStore
+from echomancer.records import ContradictionJudge, RecordService, RecordStore
 from echomancer.redaction import redact_secrets
 from echomancer.reranker import (
     MIN_RERANK_CANDIDATES,
@@ -615,6 +619,7 @@ __all__ = [
     "Neo4jAgentMemoryBackend",
     "ReasoningMemory",
     "RecallFilteringBackend",
+    "RecordsBackend",
     "ScopePurgeBackend",
     "ShortTermMemory",
     "StatsCapableMemoryClient",
@@ -873,6 +878,8 @@ class Neo4jAgentMemoryBackend:
         reranker: Reranker | None = None,
         query_router: QueryRouter | None = None,
         bridge_namer: BridgeNamer | None = None,
+        record_store: RecordStore | None = None,
+        contradiction_judge: ContradictionJudge | None = None,
     ) -> None:
         self._app_settings: Settings = settings
         self._settings: MemorySettings = _build_memory_settings(settings)
@@ -944,6 +951,19 @@ class Neo4jAgentMemoryBackend:
         self._shared_memory_client: SharedMemoryClient = SharedMemoryClient(
             self._open_memory_client,
         )
+        self._records: RecordService = RecordService(
+            store=record_store or Neo4jRecordStore(client=self._memory_client),
+            embed=self._record_embedding,
+            judge=contradiction_judge
+            or LiteLLMContradictionJudge(
+                model=settings.echomancer_records_model or settings.echomancer_llm,
+                base_url=settings.litellm_base_url,
+                api_key=settings.litellm_api_key,
+                extra_body=litellm_extra_body(settings),
+            ),
+            model_check_enabled=settings.echomancer_records_model_check_enabled,
+            llm_free_spaces=frozenset(settings.echomancer_llm_free_spaces),
+        )
         self._fulltext_index_ready: bool = False
         self._entity_graph_schema_ready: bool = False
         self._community_index_ready: bool = False
@@ -954,6 +974,83 @@ class Neo4jAgentMemoryBackend:
             str,
             ConsolidationIdempotencyRecord,
         ] = {}
+
+    @property
+    def records(self) -> RecordService:
+        """The typed-record service (``/v1/records``, docs/records.md)."""
+        return self._records
+
+    async def _record_embedding(self, text: str) -> list[float] | None:
+        async with self._memory_client() as client:
+            embedding = await _memory_embedding(client, text)
+        if embedding is None:
+            return None
+        return [float(item) for item in embedding if isinstance(item, int | float)]
+
+    async def _records_sections(
+        self,
+        request: MemoryContextRequest,
+        as_of: datetime | None,
+    ) -> list[MemoryContextSection]:
+        """The ``records`` context section, if any; failures degrade to none."""
+        if not (
+            self._app_settings.echomancer_records_enabled and request.include_records
+        ):
+            return []
+        try:
+            section = await self._records.context_section(
+                request.scope,
+                request.query,
+                limit=request.max_items,
+                include_history=request.include_record_history,
+                as_of=as_of,
+            )
+        except (
+            Neo4jError,
+            OSError,
+            RuntimeError,
+            BackendCapabilityUnavailable,
+        ) as error:
+            _LOGGER.warning(
+                "records context skipped",
+                extra={"error_type": type(error).__name__},
+            )
+            return []
+        return [] if section is None else [section]
+
+    async def _with_records(
+        self,
+        request: MemorySearchRequest,
+        response: MemorySearchResponse,
+        as_of: datetime | None,
+    ) -> MemorySearchResponse:
+        """Attach the space's matching records; failures degrade to none."""
+        if not (
+            self._app_settings.echomancer_records_enabled and request.include_records
+        ):
+            return response
+        try:
+            records = await self._records.search(
+                request.scope,
+                request.query,
+                limit=request.limit,
+                include_history=request.include_record_history,
+                as_of=as_of,
+            )
+        except (
+            Neo4jError,
+            OSError,
+            RuntimeError,
+            BackendCapabilityUnavailable,
+        ) as error:
+            _LOGGER.warning(
+                "records search skipped",
+                extra={"error_type": type(error).__name__},
+            )
+            return response
+        if not records:
+            return response
+        return response.model_copy(update={"records": records})
 
     async def add_message(self, request: MessageWriteRequest) -> MessageWriteResponse:
         if not self._llm_allowed(request.scope, use_llm=True):
@@ -1280,6 +1377,8 @@ class Neo4jAgentMemoryBackend:
                     "reasoning",
                     _safe_reasoning_context(reasoning),
                 )
+
+        sections.extend(await self._records_sections(request, as_of))
 
         if request.include_graph:
             graph = await self.get_graph_context(
@@ -2566,12 +2665,13 @@ class Neo4jAgentMemoryBackend:
         if llm:
             matches = await self._recall_filtered_matches(request, matches)
         matches = self._superseded_matches(matches)
-        return MemorySearchResponse(
+        response = MemorySearchResponse(
             results=[
                 memory_record(memory, include_score=True)
                 for memory in matches[: request.limit]
             ],
         )
+        return await self._with_records(request, response, as_of)
 
     def _superseded_facts(
         self,

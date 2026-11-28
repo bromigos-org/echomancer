@@ -129,6 +129,164 @@ The parser (`echomancer/memory_filters.py`) validates the DSL into a typed tree 
 1. **Parameterized Cypher narrowing.** The tree is translated into a `WHERE` fragment; every value is bound as a query parameter - values are never string-interpolated into Cypher. Because record metadata is stored by the SDK as a JSON string property, metadata conditions narrow via `CONTAINS` on parameterized JSON fragments. The translation is polarity-aware: a fragment is only emitted where it is provably a superset of the true matches (or exact, for `created_at` property comparisons, which is why they may appear under `NOT`). Anything not provably safe degrades to `true` rather than risking a wrong exclusion.
 2. **Exact in-gateway evaluation.** Every row that survives narrowing is re-checked against the full DSL semantics on the deserialized record before it can leave the service. This phase is authoritative.
 
+## Typed records
+
+Behind `ECHOMANCER_RECORDS_ENABLED` (default `false`). Off, none of these routes
+is registered (`404`, absent from `/openapi.json`) and search and context
+responses are byte-identical. The [company records guide](records.md) explains
+the model; [data-model.md](data-model.md#typed-records) the storage.
+
+**Auth and scope.** Every route takes the normal service token
+(`ECHOMANCER_TOKEN`); the federation token and the operator tokens are refused.
+Every body carries the usual `scope`. A scope for another tenant is a `403`
+before the backend runs. Records are keyed by the scope's `tenant_id` and
+`space_id`: an id from another tenant or space answers `404 record not found
+in scope`, the same as a missing one. `user_id` and `agent_id` are recorded as
+who wrote or changed a record and never narrow a read.
+
+**Errors.** `422` for a body the contract refuses (no `source`, a blank
+`source.quote` or `source.uri`, a timestamp without an offset, `valid_to` not
+after `valid_from`, `status: "corrected"` on the status route); `400` for a
+request the rules refuse (a correction whose merged validity is inverted;
+`close_existing` without a later `valid_from` on the new record); `404` for an
+id outside the scope; `409` when the record's or contradiction's state no
+longer allows the change (a final status, an already corrected record, an
+already resolved contradiction, or a concurrent change).
+
+Times (`valid_from`, `valid_to`, `valid_at`, `as_of`, `source.captured_at`) are
+a date (`2026-11-01`, midnight UTC) or an ISO-8601 timestamp with an offset.
+
+### `POST /v1/records` - create
+
+Body: `{scope, kind, subject, attribute?, statement, value?: {value, unit?, period?}, source: {uri, quote, span?, author?, captured_at?}, valid_from?, valid_to?, status: "proposed"|"confirmed" = "proposed", reason?, metadata?}`
+
+Returns `{record, contradictions: [...]}`. `record` is the stored record:
+`{record_id, space_id, kind, subject, attribute, statement, value, source,
+valid_from, valid_to, status, corrects, corrected_by, status_history: [{status,
+previous, changed_at, changed_by, agent_id, reason, source, related_id}],
+created_at, created_by, agent_id, metadata, open_contradictions: [ids]}`.
+`contradictions` lists those this write opened. The statement, the quote, the
+reasons and the metadata are redacted before storage; the URI, span, author,
+subject and attribute lose only explicit credential shapes (a commit hash in a
+URI survives).
+
+### `POST /v1/records/get`
+
+Body: `{scope, record_id}` -> `{record, chain, contradictions}`. `chain` is the
+correction chain through the record, oldest first, without the record itself;
+`contradictions` are all of its contradictions, open and resolved.
+
+### `POST /v1/records/list`
+
+Body: `{scope, subject?, kind?, attribute?, status?: [..], include_history = false, valid_at?, as_of?, page = 1, page_size = 50 (max 200)}`
+
+Returns `{results, total, page, page_size}`, newest first. With no `status`,
+the current records (`proposed` and `confirmed`), or every status with
+`include_history`. `subject` and `attribute` match case- and
+space-insensitively. `valid_at` keeps records whose validity covers that
+moment. `as_of` keeps records written by then and reports the status each had
+then, read from its history. Like `/v1/memories/list`, a request scans at most
+2000 records of the space; `total` is exact within that window.
+
+### `POST /v1/records/{record_id}/status`
+
+Body: `{scope, status: "confirmed"|"rejected", reason, source?}` -> `{record, contradictions}`.
+Allowed: `proposed -> confirmed | rejected`, `confirmed -> rejected`. The
+change is appended to `status_history` with the caller's `user_id` and
+`agent_id`, the reason and the optional source. The write is a compare-and-set
+on the status read, so two concurrent changes cannot both apply. Confirming
+runs the contradiction check against the space's confirmed records.
+
+### `POST /v1/records/{record_id}/correct`
+
+Body: `{scope, source, reason, statement?, attribute?, value?, valid_from?, valid_to?, status: "proposed"|"confirmed" = "confirmed"}` -> `{corrected, record, contradictions}`.
+
+Writes a new record with `corrects` set to the original and the fields given,
+the rest copied from the original. In the same transaction the original moves
+to `corrected` (with `corrected_by` and a history entry citing the
+correction's source) only if its status is still the one read; otherwise
+nothing is written and the answer is `409`. The original's text, value and
+source are never changed. The new record is checked for contradictions.
+
+### `POST /v1/records/contradictions/list`
+
+Body: `{scope, state?: ["open"|"resolved"], subject?, record_id?, page, page_size}` -> `{results, total, page, page_size}`.
+With no `state`, open contradictions. Each item is `{contradiction_id,
+space_id, kind: "time_varying"|"fixed", state, subject, record_kind,
+attribute, existing_record_id, new_record_id, detected_by: "rule"|"model",
+reason, created_at, outcome, resolution_source, resolution_reason,
+resolution_evidence, resolved_by, resolved_at, correction_record_id}`.
+
+**Detection.** On create, on confirm and on correct, the record is compared
+with the confirmed records of the same space, subject and kind. The rule
+opens a contradiction when both name the same `attribute` and value `period`,
+their validity overlaps (half-open intervals, a missing bound is open), and
+their values differ (numbers numerically, text case- and space-insensitively,
+the unit included). A pair gets at most one open contradiction. With
+`ECHOMANCER_RECORDS_MODEL_CHECK_ENABLED`, pairs the rule cannot decide (either
+record lacks an attribute, or a value under a shared attribute) and whose
+validity overlaps are judged by one structured-output call
+(`ECHOMANCER_RECORDS_MODEL`, at most 10 pairs per write); the call can only open
+contradictions (`detected_by: "model"`), is skipped in
+`ECHOMANCER_LLM_FREE_SPACES`, and any failure leaves the rule's result. `kind`
+defaults by record kind: decisions, commitments, policies and metrics without
+a period are `time_varying`; experiment results, metrics for a period and
+facts are `fixed`. The model check may set it.
+
+### `POST /v1/records/contradictions/{contradiction_id}/resolve`
+
+Body: `{scope, outcome: "keep_existing"|"keep_new"|"keep_both"|"close_existing", reason, resolution_source: "review"|"owner" = "review", evidence?}`
+-> `{contradiction, existing_record, new_record, correction?}`.
+
+- `keep_existing`: a current new record becomes `rejected`.
+- `keep_new`: a current existing record becomes `corrected` with
+  `corrected_by` = the new record (and a `CORRECTS` edge); a proposed new
+  record becomes `confirmed`. `409` if the new record is no longer current.
+- `close_existing`: writes a correction of the existing record whose
+  `valid_to` is the new record's `valid_from`, citing `evidence` or else the
+  new record's source; returned as `correction`. `400` unless the new record
+  has a `valid_from` after the existing one's; `409` if the existing record
+  is no longer current.
+- `keep_both`: no record changes.
+
+A contradiction resolves once (`409` after). Status changes made by a
+resolution carry the contradiction id in `related_id`.
+
+### `POST /v1/records/export`
+
+Body: `{scope, subject, as_of?}` -> `{subject, filename, markdown, records}`.
+One Markdown file of the subject's confirmed records (as of `as_of` when
+given), grouped by kind, each with its value, validity, quoted source and
+record id, followed by the subject's open contradictions. `filename` is a
+slug of the subject plus `.md`.
+
+### Records in search and context
+
+With records on, two additive request fields, omitted from a serialized
+request at their defaults:
+
+- `include_records` (default `true`) on `POST /v1/memories/search` and
+  `POST /v1/memory/context`.
+- `include_record_history` (default `false`): also return corrected and
+  rejected records.
+
+Search answers gain `records: [record, ...]` (omitted when empty): the scope
+space's records matching the query, at most `limit`, ranked by reciprocal rank
+fusion of exact cosine similarity over the space's record embeddings and
+BM25 over `record_text_fulltext` (Lucene-sanitized like the memory lexical
+leg). Context gains a `records` section, at most `max_items` lines, each
+`[status] kind | subject | attribute: statement (value: ...) [valid from to
+to] -- source: "quote" (uri, span, by author) [record id]`, with `, disputed`
+after the status when the record has an open contradiction; its `facts` carry
+the structured records. `as_of` applies: a record written later is invisible
+and each record shows the status it had then. `use_llm: false` makes no model
+call here either (the query embedding still runs). Each search leg, and the
+records step as a whole, degrades to nothing on a store error, so a read never
+fails because of records.
+
+A federated caller never gets records, and a fan-out search sends neither
+field to a peer; local records stay in the merged answer.
+
 ## Storage model and SDK notes
 
 Provider memories are SDK long-term `Fact` nodes:
@@ -201,3 +359,6 @@ This section explains how each setting behaves on this surface. Defaults and the
 - `ECHOMANCER_PEERS` (default `[]`) - JSON federation peer registry: `[{"name", "base_url", "direction": "both"|"push"|"pull", "remote_tenant_id"}]`, validated at startup with unique names.
 - `ECHOMANCER_PEER_<NAME>_TOKEN` - outbound bearer token per peer (peer name uppercased, `-` mapped to `_`); the value is the remote instance's `ECHOMANCER_FEDERATION_TOKEN`.
 - `ECHOMANCER_FEDERATION_TOKEN` (default empty = inbound federation disabled) - the inbound federation token class described under Auth and scope.
+- `ECHOMANCER_RECORDS_ENABLED` (default `false`) - registers the `/v1/records` routes and adds records to search and context (see [Typed records](#typed-records)).
+- `ECHOMANCER_RECORDS_MODEL_CHECK_ENABLED` (default `false`) - one structured-output call per record write for the pairs the deterministic contradiction rule cannot decide.
+- `ECHOMANCER_RECORDS_MODEL` (default empty = `ECHOMANCER_LLM`) - the model for that check.

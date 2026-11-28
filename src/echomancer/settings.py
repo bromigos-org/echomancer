@@ -316,6 +316,20 @@ class Settings(BaseSettings):
     # parameterized Cypher join on Entity.normalized, never LLM Cypher. Off =
     # the route is not registered at all (404, absent from the OpenAPI schema).
     echomancer_entity_related_enabled: bool = False
+    # Typed records (docs/records.md): sourced decisions, commitments,
+    # policies, metrics, experiment results and facts with a status, a
+    # correction chain and a contradiction queue, under /v1/records. On, the
+    # routes are registered and search/context responses carry the space's
+    # matching records. Off = the routes do not exist (404, absent from the
+    # OpenAPI schema) and search/context are byte-identical.
+    echomancer_records_enabled: bool = False
+    # One structured-output call per record write that judges the new record
+    # against confirmed records of the same subject and kind the
+    # deterministic rule cannot decide (plain statements, no shared
+    # attribute and value). It can only open contradictions for review.
+    echomancer_records_model_check_enabled: bool = False
+    # Model for that check; empty = ECHOMANCER_LLM.
+    echomancer_records_model: str = ""
     echomancer_mcp_enabled: bool = False
     echomancer_mcp_agent_id: str = Field(default="mcp-client", min_length=1)
     echomancer_federation_token: str = ""

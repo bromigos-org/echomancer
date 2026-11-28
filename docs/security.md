@@ -144,13 +144,39 @@ or `content erase planned|applied`, with the tenant, the selector (space,
 user), `request_id`, and every count. Erasure terms are never logged or
 echoed back; pass the privacy-request id as `request_id` to correlate.
 
-**Not covered.** The structured events graph (`/v1/events`: `GraphNode`,
+**Not covered.** Typed records (`Record`, `RecordContradiction`) are not
+deleted by a purge or an erasure yet; they are append-only business records
+of a space. The structured events graph (`/v1/events`: `GraphNode`,
 `Event` and the Discord-shaped `Channel`/`Guild` nodes) has no `space_id` and
 its own tombstone (`deleted`) semantics; the purge does not touch it.
 `MemoryReadAudit` nodes are not written by ECHOMANCER (see `ECHOMANCER_AUDIT_READ`
 in [configuration.md](configuration.md)). A purge is several
 statements, not one transaction: if one fails, the call errors and running it
 again finishes the job (planning re-reads what is left).
+
+## Typed records
+
+`/v1/records` (`ECHOMANCER_RECORDS_ENABLED`, default off; see [records.md](records.md))
+takes the service token only: the federation token and the operator tokens
+are refused. Records are keyed by `tenant_id` and `space_id`:
+
+- the request scope's tenant must be the deployment's (`403` otherwise);
+- every Cypher statement pins both the tenant and the space in its node
+  pattern, and every returned row is checked again in the gateway, so a
+  record in another tenant or space is never returned or changed, even on a
+  Neo4j shared by several deployments. An id outside the scope answers `404`,
+  the same as a missing one;
+- a contradiction only ever compares records of one space;
+- records are never federated: a federated search gets none, and fan-out
+  searches never ask peers for them.
+
+Within a space, records are shared by every user and agent of the space;
+`user_id` and `agent_id` are stored as who wrote or changed a record. Record
+text, quotes, reasons and metadata are redacted before storage and again on
+the way out; source URIs, spans, authors, subjects and attributes lose only
+explicit credential shapes, so a commit hash or document id in a URI stays
+usable. The optional contradiction model check sends the compared records to
+`ECHOMANCER_RECORDS_MODEL` and never runs in `ECHOMANCER_LLM_FREE_SPACES`.
 
 ## Shared-entity read
 

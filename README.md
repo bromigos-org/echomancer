@@ -230,6 +230,17 @@ extraction, the entity graph, adaptive routing and Chain-of-Note.
 - **Read-time supersession** (`ECHOMANCER_READ_SUPERSESSION_ENABLED`). When two
   facts fill the same slot, the newest one wins.
 
+### Company records
+
+- **Typed records** (`ECHOMANCER_RECORDS_ENABLED`). Decisions, commitments,
+  policies, metrics, experiment results and facts about a subject (a company,
+  project, product or person), each with a required source quote, a validity
+  period and a status (`proposed`, `confirmed`, `corrected`, `rejected`). A
+  correction is a new record; the original is kept. A record that disagrees
+  with a confirmed one opens a contradiction for review instead of replacing
+  it. Records appear in search and context with their status and source. See
+  the [company records guide](docs/records.md).
+
 ### Trust and safety
 
 - Every operation carries a scope of `tenant_id`, `space_id`, `agent_id`,
@@ -251,6 +262,7 @@ extraction, the entity graph, adaptive routing and Chain-of-Note.
 | Context | `POST /v1/memory/context`, `/v1/graph/context`, `/v1/reasoning/context` |
 | Ingestion | `POST /v1/messages`, `/v1/events`, `/v1/events/batch`, `/v1/memory/extraction/preview` |
 | Editing | `PATCH` and `DELETE /v1/memories/{memory_id}`, when `ECHOMANCER_MEMORY_EDIT_ENABLED=true` |
+| Typed records | `POST /v1/records`, `/v1/records/get`, `/v1/records/list`, `/v1/records/{id}/status`, `/v1/records/{id}/correct`, `/v1/records/contradictions/list`, `/v1/records/contradictions/{id}/resolve`, `/v1/records/export`, when `ECHOMANCER_RECORDS_ENABLED=true` |
 | Privacy erasure | `POST /v1/scope/purge`, `/v1/scope/erase`, with the admin operator token, when `ECHOMANCER_SCOPE_PURGE_ENABLED=true` |
 | MCP | Streamable HTTP at `/mcp`, when `ECHOMANCER_MCP_ENABLED=true` |
 
@@ -338,6 +350,7 @@ Start with [docs/README.md](docs/README.md), the documentation index.
 - [Operations](docs/operations.md): probes, workers, backup and scale
 - [Architecture](docs/architecture.md): request flow and module map
 - [Data model](docs/data-model.md): the graph schema and the scope fields
+- [Company records](docs/records.md): typed, sourced records, corrections and contradictions
 - [Capabilities](docs/CAPABILITIES.md): each technique and its research basis
 - [Development](docs/development.md): contributing and measuring changes
 - [Benchmarks](docs/BENCHMARKS.md): the run ledger
@@ -354,8 +367,9 @@ run it from a source checkout (`uv sync`).
 
 ## Third-party material
 
-The fact-extraction prompt is adapted from EMem (MIT). The attribution and the
-licence text are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No
+The fact-extraction prompt is adapted from EMem (MIT), and the rules of the
+record contradiction check from Graphiti (Apache-2.0). The attributions and
+the licence texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No
 benchmark dataset is included in this repository.
 
 No licence has been granted yet for ECHOMANCER's own code. Third-party parts

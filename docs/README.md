@@ -15,6 +15,7 @@ Start with the guide that matches your job.
 | [getting-started.md](getting-started.md) | Bring ECHOMANCER up and connect any HTTP or MCP client |
 | [operations.md](operations.md) | Requirements, health probes, the extraction worker, backup and scale |
 | [development.md](development.md) | Setup, the four CI gates, tests and measuring a change |
+| [records.md](records.md) | Company records: sourced decisions, policies and metrics, corrections and contradictions |
 
 ## Reference
 

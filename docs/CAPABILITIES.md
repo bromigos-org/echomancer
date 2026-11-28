@@ -382,6 +382,33 @@ facts→episodes; degrades to the compact fact alone on any lookup failure.
 
 ---
 
+## Typed records
+
+Behind `ECHOMANCER_RECORDS_ENABLED`; the [company records guide](records.md) has
+the details. Conversational memory is benchmarked on personal chat recall;
+a business needs decisions, policies and metrics it can cite and correct.
+MemoryAgentBench (arXiv 2507.05257) measured memory products handling
+corrected and contradicting facts worse than plain long context or BM25, so
+records keep corrections structural instead of model-managed:
+
+- a required source (`uri` + exact `quote`) on every record: no quote, no
+  record;
+- `proposed -> confirmed | corrected | rejected` with an append-only,
+  attributed status history; a correction is a new record and the original
+  is kept (the verdict states of Vexa's claim book);
+- contradictions as explicit, reviewable objects (`time_varying | fixed`,
+  resolution source, reason, resolver), the shape of Cognee's conflict
+  objects. A deterministic rule (same subject, kind, attribute and period,
+  overlapping validity, different value) opens them; an optional model check
+  (`ECHOMANCER_RECORDS_MODEL_CHECK_ENABLED`) covers plain statements, with
+  rules adapted from Graphiti's edge-contradiction prompt;
+- retrieval that is exact within a space (cosine over the space's record
+  embeddings fused with BM25) and excludes corrected and rejected records by
+  default.
+
+**Status: not measured.** No benchmark in ECHOMANCER bench exercises records
+yet; a FactConsolidation-style test (MemoryAgentBench) is the planned check.
+
 ## Federation
 
 Two sovereign ECHOMANCER deployments can selectively share memory without merging

@@ -1,9 +1,17 @@
 import re
 from collections.abc import Sized
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import ClassVar, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 type JsonValue = (
     str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
@@ -226,6 +234,11 @@ class MemoryContextRequest(ContractModel):
     # False: no LLM call runs for this request (router, recall filter,
     # rerank, sufficiency, graph-QA planner, bridge namer, query rewrite).
     use_llm: bool = Field(default=True, exclude_if=_is_true)
+    # Typed records (ECHOMANCER_RECORDS_ENABLED): a ``records`` section with
+    # the space's matching records, their status and source. Corrected and
+    # rejected records are left out unless include_record_history is true.
+    include_records: bool = Field(default=True, exclude_if=_is_true)
+    include_record_history: bool = Field(default=False, exclude_if=_is_false)
 
 
 class SufficiencyAssessment(ContractModel):
@@ -646,6 +659,11 @@ class MemorySearchRequest(ContractModel):
     peers: list[str] = Field(default_factory=list, exclude_if=_is_empty)
     as_of: str | None = Field(default=None, min_length=1, exclude_if=_is_none)
     use_llm: bool = Field(default=True, exclude_if=_is_true)
+    # Typed records (ECHOMANCER_RECORDS_ENABLED): matching records of the
+    # scope's space ride along in ``records``. Corrected and rejected records
+    # are left out unless include_record_history is true.
+    include_records: bool = Field(default=True, exclude_if=_is_true)
+    include_record_history: bool = Field(default=False, exclude_if=_is_false)
 
 
 class MemoryRecord(ContractModel):
@@ -669,6 +687,7 @@ class MemorySearchResponse(ContractModel):
         default_factory=list,
         exclude_if=_is_empty,
     )
+    records: list["TypedRecord"] = Field(default_factory=list, exclude_if=_is_empty)
 
 
 class MemoryListRequest(ContractModel):
@@ -1281,3 +1300,449 @@ class EntityRelatedResponse(ContractModel):
     tenant_id: str
     user_ids: list[str] | None = None
     entities: list[RelatedEntity] = Field(default_factory=list)
+
+
+# --- Typed records (ECHOMANCER_RECORDS_ENABLED) ----------------------------
+#
+# A record is one sourced statement about a subject (a company, project,
+# product, person, ...) that an agent must be able to cite: a decision, a
+# commitment, a policy, a metric, an experiment result or a plain fact. See
+# docs/records.md for the guide and echomancer/records.py for the rules.
+
+_RECORD_TEXT_MAX: Final[int] = 4000
+_RECORD_NAME_MAX: Final[int] = 256
+_RECORD_URI_MAX: Final[int] = 2048
+_RECORD_DATE_PATTERN: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class RecordKind(StrEnum):
+    DECISION = "decision"
+    COMMITMENT = "commitment"
+    POLICY = "policy"
+    METRIC = "metric"
+    EXPERIMENT_RESULT = "experiment_result"
+    FACT = "fact"
+
+
+class RecordStatus(StrEnum):
+    PROPOSED = "proposed"
+    CONFIRMED = "confirmed"
+    CORRECTED = "corrected"
+    REJECTED = "rejected"
+
+
+class ContradictionKind(StrEnum):
+    # The world can change the answer: a later source may correctly state a
+    # different value, so the usual fix is to bound the older record's
+    # validity (outcome close_existing).
+    TIME_VARYING = "time_varying"
+    # Only one value was ever true: a difference means one source is wrong.
+    FIXED = "fixed"
+
+
+class ContradictionState(StrEnum):
+    OPEN = "open"
+    RESOLVED = "resolved"
+
+
+class ContradictionOutcome(StrEnum):
+    KEEP_EXISTING = "keep_existing"
+    KEEP_NEW = "keep_new"
+    KEEP_BOTH = "keep_both"
+    CLOSE_EXISTING = "close_existing"
+
+
+class ResolutionSource(StrEnum):
+    REVIEW = "review"
+    OWNER = "owner"
+
+
+class ContradictionDetector(StrEnum):
+    RULE = "rule"
+    MODEL = "model"
+
+
+def record_instant(value: str) -> datetime | None:
+    """Parse a record time: an ISO-8601 instant with an offset, or a date.
+
+    A bare date (``2026-11-01``) is midnight UTC that day; a datetime without
+    an offset is ambiguous and returns ``None`` (the caller refuses it).
+    """
+    text = value.strip()
+    if _RECORD_DATE_PATTERN.fullmatch(text):
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            return None
+        return datetime(day.year, day.month, day.day, tzinfo=UTC)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _checked_record_time(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if record_instant(value) is None:
+        detail = (
+            f"{field_name} must be a date (YYYY-MM-DD) or an ISO-8601 "
+            "timestamp with an offset"
+        )
+        raise ValueError(detail)
+    return value.strip()
+
+
+def _non_blank(value: str, field_name: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        detail = f"{field_name} must not be blank"
+        raise ValueError(detail)
+    return stripped
+
+
+def _optional_non_blank(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    return _non_blank(value, field_name)
+
+
+class RecordSource(ContractModel):
+    """Where a record came from. Every record carries one; no quote, no record."""
+
+    # A meeting transcript, an issue, a commit, a document, an analytics query.
+    uri: str = Field(min_length=1, max_length=_RECORD_URI_MAX)
+    # The exact words in the source that state the record.
+    quote: str = Field(min_length=1, max_length=_RECORD_TEXT_MAX)
+    # Where in the source: a time range, a line range, a section.
+    span: str | None = Field(default=None, min_length=1, max_length=_RECORD_NAME_MAX)
+    # Who said or wrote it; unknown stays unknown (omit it, never guess).
+    author: str | None = Field(default=None, min_length=1, max_length=_RECORD_NAME_MAX)
+    # When the source was captured (ISO-8601 with an offset, or a date).
+    captured_at: str | None = Field(default=None, min_length=1)
+
+    @field_validator("uri", "quote")
+    @classmethod
+    def _require_text(cls, value: str, info: ValidationInfo) -> str:
+        return _non_blank(value, f"source.{info.field_name}")
+
+    @field_validator("span", "author")
+    @classmethod
+    def _optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _optional_non_blank(value, f"source.{info.field_name}")
+
+    @field_validator("captured_at")
+    @classmethod
+    def _captured_at(cls, value: str | None) -> str | None:
+        return _checked_record_time(value, "source.captured_at")
+
+
+type RecordScalar = bool | int | float | str
+
+
+class RecordValue(ContractModel):
+    """A structured value: a metric's number, unit and period, a policy's limit."""
+
+    value: RecordScalar
+    unit: str | None = Field(default=None, min_length=1, max_length=64)
+    # The period the value describes ("2026-10", "2026-Q3"). Two values for
+    # different periods never contradict each other.
+    period: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("value")
+    @classmethod
+    def _non_blank_value(cls, value: RecordScalar) -> RecordScalar:
+        if isinstance(value, str):
+            return _non_blank(value, "value.value")
+        return value
+
+
+class RecordStatusChange(ContractModel):
+    """One entry of a record's status history: who changed it, and why."""
+
+    status: RecordStatus
+    previous: RecordStatus | None = None
+    changed_at: str
+    changed_by: str
+    agent_id: str
+    reason: str | None = None
+    source: RecordSource | None = None
+    # For ``corrected``: the record that corrects this one. For a change
+    # made by resolving a contradiction: that contradiction's id.
+    related_id: str | None = None
+
+
+class TypedRecord(ContractModel):
+    record_id: str
+    space_id: str
+    kind: RecordKind
+    subject: str
+    attribute: str | None = None
+    statement: str
+    value: RecordValue | None = None
+    source: RecordSource
+    valid_from: str | None = None
+    valid_to: str | None = None
+    status: RecordStatus
+    # The record this one corrects (set when it was written as a correction).
+    corrects: str | None = None
+    # The record that corrected this one (set when status became corrected).
+    corrected_by: str | None = None
+    status_history: list[RecordStatusChange] = Field(default_factory=list)
+    created_at: str
+    created_by: str
+    agent_id: str
+    metadata: JsonObject = Field(default_factory=dict)
+    # Ids of open contradictions this record is part of.
+    open_contradictions: list[str] = Field(default_factory=list)
+
+
+class _RecordFields(ContractModel):
+    kind: RecordKind
+    subject: str = Field(min_length=1, max_length=_RECORD_NAME_MAX)
+    # The property the record states ("monthly_revenue", "refund_window").
+    # Records only contradict by rule when they name the same attribute.
+    attribute: str | None = Field(
+        default=None, min_length=1, max_length=_RECORD_NAME_MAX
+    )
+    statement: str = Field(min_length=1, max_length=_RECORD_TEXT_MAX)
+    value: RecordValue | None = None
+    source: RecordSource
+    valid_from: str | None = Field(default=None, min_length=1)
+    valid_to: str | None = Field(default=None, min_length=1)
+
+    @field_validator("subject", "statement")
+    @classmethod
+    def _require_text(cls, value: str, info: ValidationInfo) -> str:
+        return _non_blank(value, info.field_name or "field")
+
+    @field_validator("attribute")
+    @classmethod
+    def _optional_text(cls, value: str | None) -> str | None:
+        return _optional_non_blank(value, "attribute")
+
+    @field_validator("valid_from", "valid_to")
+    @classmethod
+    def _validity(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _checked_record_time(value, info.field_name or "validity")
+
+    @model_validator(mode="after")
+    def _ordered_validity(self) -> Self:
+        _require_ordered_validity(self.valid_from, self.valid_to)
+        return self
+
+
+def _require_ordered_validity(valid_from: str | None, valid_to: str | None) -> None:
+    if valid_from is None or valid_to is None:
+        return
+    start = record_instant(valid_from)
+    end = record_instant(valid_to)
+    if start is not None and end is not None and end <= start:
+        detail = "valid_to must be after valid_from"
+        raise ValueError(detail)
+
+
+class RecordCreateRequest(_RecordFields):
+    scope: MemoryScope
+    # A record starts proposed unless its writer stands behind it. An
+    # inferred record should stay proposed until a person or a source
+    # confirms it.
+    status: Literal[RecordStatus.PROPOSED, RecordStatus.CONFIRMED] = (
+        RecordStatus.PROPOSED
+    )
+    reason: str | None = Field(default=None, min_length=1, max_length=1000)
+    metadata: JsonObject = Field(default_factory=dict)
+
+
+class RecordContradiction(ContractModel):
+    contradiction_id: str
+    space_id: str
+    kind: ContradictionKind
+    state: ContradictionState
+    subject: str
+    record_kind: RecordKind
+    attribute: str | None = None
+    # The confirmed record that was there first, and the one that disagrees.
+    existing_record_id: str
+    new_record_id: str
+    detected_by: ContradictionDetector
+    reason: str
+    created_at: str
+    outcome: ContradictionOutcome | None = None
+    resolution_source: ResolutionSource | None = None
+    resolution_reason: str | None = None
+    resolution_evidence: RecordSource | None = None
+    resolved_by: str | None = None
+    resolved_at: str | None = None
+    # The correction record written by a close_existing resolution.
+    correction_record_id: str | None = None
+
+
+class RecordWriteResponse(ContractModel):
+    record: TypedRecord
+    # Contradictions this write opened (empty when none).
+    contradictions: list[RecordContradiction] = Field(default_factory=list)
+
+
+class RecordGetRequest(ContractModel):
+    scope: MemoryScope
+    record_id: str = Field(min_length=1)
+
+
+class RecordGetResponse(ContractModel):
+    record: TypedRecord
+    # The correction chain through this record, oldest first: what it
+    # corrected, and what corrected it.
+    chain: list[TypedRecord] = Field(default_factory=list)
+    contradictions: list[RecordContradiction] = Field(default_factory=list)
+
+
+class RecordListRequest(ContractModel):
+    scope: MemoryScope
+    subject: str | None = Field(default=None, min_length=1)
+    kind: RecordKind | None = None
+    attribute: str | None = Field(default=None, min_length=1)
+    # Explicit statuses; empty means proposed and confirmed (the current
+    # records), or every status when include_history is true.
+    status: list[RecordStatus] = Field(default_factory=list)
+    include_history: bool = False
+    # Only records whose validity covers this instant.
+    valid_at: str | None = Field(default=None, min_length=1)
+    # Point-in-time: only records written by then, with the status they
+    # had then.
+    as_of: str | None = Field(default=None, min_length=1)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=200)
+
+    @field_validator("valid_at", "as_of")
+    @classmethod
+    def _instant(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _checked_record_time(value, info.field_name or "time")
+
+
+class RecordListResponse(ContractModel):
+    results: list[TypedRecord] = Field(default_factory=list)
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+
+
+class RecordStatusRequest(ContractModel):
+    scope: MemoryScope
+    # Corrections go through POST /v1/records/{id}/correct, which writes
+    # the corrected record; this route confirms or rejects.
+    status: Literal[RecordStatus.CONFIRMED, RecordStatus.REJECTED]
+    reason: str = Field(min_length=1, max_length=1000)
+    source: RecordSource | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _non_blank(value, "reason")
+
+
+class RecordCorrectRequest(ContractModel):
+    """A correction: a new record that replaces the fields given here.
+
+    Fields left out are copied from the corrected record. ``source`` is the
+    evidence for the correction and is required like every record's.
+    """
+
+    scope: MemoryScope
+    source: RecordSource
+    reason: str = Field(min_length=1, max_length=1000)
+    statement: str | None = Field(
+        default=None, min_length=1, max_length=_RECORD_TEXT_MAX
+    )
+    attribute: str | None = Field(
+        default=None, min_length=1, max_length=_RECORD_NAME_MAX
+    )
+    value: RecordValue | None = None
+    valid_from: str | None = Field(default=None, min_length=1)
+    valid_to: str | None = Field(default=None, min_length=1)
+    status: Literal[RecordStatus.PROPOSED, RecordStatus.CONFIRMED] = (
+        RecordStatus.CONFIRMED
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _non_blank(value, "reason")
+
+    @field_validator("statement", "attribute")
+    @classmethod
+    def _optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _optional_non_blank(value, info.field_name or "field")
+
+    @field_validator("valid_from", "valid_to")
+    @classmethod
+    def _validity(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _checked_record_time(value, info.field_name or "validity")
+
+
+class RecordCorrectResponse(ContractModel):
+    corrected: TypedRecord
+    record: TypedRecord
+    contradictions: list[RecordContradiction] = Field(default_factory=list)
+
+
+class ContradictionListRequest(ContractModel):
+    scope: MemoryScope
+    # Empty: open contradictions only.
+    state: list[ContradictionState] = Field(default_factory=list)
+    subject: str | None = Field(default=None, min_length=1)
+    record_id: str | None = Field(default=None, min_length=1)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=200)
+
+
+class ContradictionListResponse(ContractModel):
+    results: list[RecordContradiction] = Field(default_factory=list)
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+
+
+class ContradictionResolveRequest(ContractModel):
+    scope: MemoryScope
+    outcome: ContradictionOutcome
+    reason: str = Field(min_length=1, max_length=1000)
+    resolution_source: ResolutionSource = ResolutionSource.REVIEW
+    # The evidence for the resolution. close_existing writes a correction
+    # of the existing record and cites this (or, when absent, the new
+    # record's source).
+    evidence: RecordSource | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _non_blank(value, "reason")
+
+
+class ContradictionResolveResponse(ContractModel):
+    contradiction: RecordContradiction
+    existing_record: TypedRecord
+    new_record: TypedRecord
+    # The correction record a close_existing resolution wrote.
+    correction: TypedRecord | None = None
+
+
+class RecordExportRequest(ContractModel):
+    scope: MemoryScope
+    subject: str = Field(min_length=1, max_length=_RECORD_NAME_MAX)
+    as_of: str | None = Field(default=None, min_length=1)
+
+    @field_validator("as_of")
+    @classmethod
+    def _instant(cls, value: str | None) -> str | None:
+        return _checked_record_time(value, "as_of")
+
+
+class RecordExportResponse(ContractModel):
+    subject: str
+    filename: str
+    markdown: str
+    records: int = Field(ge=0)

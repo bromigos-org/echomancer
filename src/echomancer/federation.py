@@ -310,8 +310,15 @@ def _remote_search_payload(
     remote_scope = request.scope.model_copy(
         update={"tenant_id": peer.remote_tenant_id},
     )
+    # Records never cross a federation boundary, and a peer that predates
+    # them would refuse the fields: leave them at their omitted defaults.
     remote_request = request.model_copy(
-        update={"scope": remote_scope, "peers": []},
+        update={
+            "scope": remote_scope,
+            "peers": [],
+            "include_records": True,
+            "include_record_history": False,
+        },
     )
     return remote_request.model_dump(mode="json")
 

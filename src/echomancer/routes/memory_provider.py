@@ -118,8 +118,13 @@ def register_memory_provider_routes(  # noqa: C901, PLR0915 - route grouping is 
         authenticator.require_scope(request.scope)
         if caller is MemoryCaller.FEDERATED:
             _require_no_federated_fanout(request)
+            # Records have no shareable consent tag: never to a federated
+            # caller.
             request = request.model_copy(
-                update={"filters": shareable_filters(request.filters)},
+                update={
+                    "filters": shareable_filters(request.filters),
+                    "include_records": False,
+                },
             )
         for peer_name in request.peers:
             _ = federation.require_pull_peer(peer_name)
@@ -145,7 +150,11 @@ def register_memory_provider_routes(  # noqa: C901, PLR0915 - route grouping is 
             # merged result set; remote results are already shareable-only
             # and the filter can only remove or keep records.
             results = await memory.filter_recalled_memories(request.query, results)
-        return MemorySearchResponse(results=results, peer_errors=peer_errors)
+        return MemorySearchResponse(
+            results=results,
+            peer_errors=peer_errors,
+            records=local.records,
+        )
 
     @app.post("/v1/memories/list")
     async def list_memories(

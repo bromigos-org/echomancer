@@ -55,3 +55,42 @@ takes from them, are in
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## Graphiti
+
+- **What:** the rules of the record contradiction check.
+- **Where:** `src/echomancer/record_judge.py`: the constant
+  `RECORD_JUDGE_GUIDE`.
+- **Source:** Graphiti, <https://github.com/getzep/graphiti>, the edge
+  contradiction prompt in `graphiti_core/prompts/dedupe_edges.py`
+  (commit `343a7bb`).
+- **Changes:** the guide is written for ECHOMANCER's records and adapted, not
+  copied whole. The rules that a contradiction needs both statements to be
+  unable to be true, that recency and meeting or snapshot dates alone never
+  make one, and that progress or work on something never contradicts who
+  owns or decided it, follow Graphiti's prompt. The input format, the other
+  exclusions, the `time_varying | fixed` labels (an idea from Cognee's
+  conflict review, Apache-2.0, no text taken) and the output format were
+  written for ECHOMANCER. No Graphiti code is included.
+- **Licence:** Apache-2.0.
+
+    Copyright 2024, Zep Software, Inc.
+
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+        http://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+
+The typed-record model also takes ideas, with no code or text copied, from
+Vexa's claim book (`core/agent/control_plane/claims.py`, Apache-2.0: proposed
+claims, verdicts `confirmed | corrected | rejected`, a correction keeps the
+original), Cognee's conflict objects (`cognee/modules/conflicts/models.py`,
+Apache-2.0) and Letta Code's Markdown memory files (Apache-2.0: the readable
+export).

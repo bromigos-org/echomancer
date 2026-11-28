@@ -40,6 +40,7 @@ from echomancer.routes.memory_provider import (
 )
 from echomancer.routes.operator import register_operator_routes
 from echomancer.routes.reasoning import register_reasoning_routes
+from echomancer.routes.records import register_record_routes
 from echomancer.routes.system import register_health_route, register_readiness_routes
 from echomancer.settings import Settings, load_settings
 
@@ -144,6 +145,7 @@ def create_app(
     register_operator_routes(app, settings, authenticator, get_backend)
     register_reasoning_routes(app, authenticator, get_backend)
     register_skill_routes(app, authenticator, get_backend)
+    register_record_routes(app, settings, authenticator, get_backend)
 
     return app
 
