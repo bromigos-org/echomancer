@@ -335,6 +335,7 @@ These are consequences of the installed SDK and are the closest safe equivalents
   - `list_memories(user_id, page=1)`
   - `delete_memory(memory_id, user_id)` - honors `ECHOMANCER_MEMORY_EDIT_ENABLED`.
   - `get_status()` - service readiness plus redacted backend diagnostics.
+- No records tools: [typed records](#typed-records) are HTTP only. With `ECHOMANCER_RECORDS_ENABLED` on, `search_memory` and `get_context` carry the `mcp` space's matching records like any search or context call.
 - Tools construct the scope server-side: tenant from settings, `space_id="mcp"`, `agent_id` from `ECHOMANCER_MCP_AGENT_ID` (default `mcp-client`), `session_id="mcp:<user_id>"`, visibility `private_user`. The module stays thin; all logic lives in the backend layer shared with the HTTP routes.
 
 ## Settings added by this surface

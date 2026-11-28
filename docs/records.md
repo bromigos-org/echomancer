@@ -184,6 +184,21 @@ the company's records from a project's.
 Records are never federated: a federated caller gets none, and a fan-out
 search never asks a peer for them.
 
+## Who may change records
+
+Anyone holding the service token (`ECHOMANCER_TOKEN`) can write, confirm,
+correct, export and resolve. ECHOMANCER records who said they did it, but does
+not check it. If only a person should confirm, put that rule in the service
+that calls ECHOMANCER. Details: [security.md](security.md#typed-records).
+
+## Over MCP
+
+Records are HTTP only for now. The `/mcp` server's six tools are memory tools;
+none writes, confirms or corrects a record. With records on, MCP
+`search_memory` and `get_context` do return records, but only those of the
+`mcp` space that the MCP tools are pinned to, and only the HTTP API can write
+there.
+
 ## Example
 
 ```bash

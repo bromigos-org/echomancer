@@ -158,6 +158,38 @@ Full contract — list, edit/delete, promote, the filter DSL, the `/mcp` server:
 > first read looks thin, confirm the write used `infer=true` and give background
 > extraction a moment to flush.
 
+## 5 — Optional: record a decision
+
+Memories answer "what did someone say?". **Typed records** keep what a team
+decided, promised or measured, each with its source quote and a status. They
+are off by default. Turn them on and restart:
+
+```bash
+# in .env, or the environment of the ECHOMANCER container
+ECHOMANCER_RECORDS_ENABLED=true
+```
+
+Write a first decision. Every record needs a `source` with a `uri` and the
+exact `quote` that states it:
+
+```bash
+curl -s $ECHOMANCER_URL/v1/records \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{
+    "scope": {"tenant_id":"acme","space_id":"company","agent_id":"assistant",
+              "session_id":"sess-3","user_id":"alice","visibility":"tenant"},
+    "kind": "decision", "subject": "acme",
+    "statement": "We launch the beta in May.",
+    "source": {"uri": "meeting://acme/2026-04-02",
+               "quote": "Let us ship the beta in May."}
+  }'
+# {"record": {"record_id":"…","status":"proposed",…}, …}
+```
+
+It starts `proposed`. Confirm it with `POST /v1/records/{record_id}/status`.
+From then on, search and context in the `company` space include it. The full
+guide, with corrections and contradictions, is [records.md](records.md).
+
 ## Choosing a config
 
 ECHOMANCER auto-loads **`configs/default.yaml`** — the benchmark-tuned preferred

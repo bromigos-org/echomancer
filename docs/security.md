@@ -19,7 +19,7 @@ value comes from secret-backed deployment config (never git).
 
 | Token | Env | Grants |
 |---|---|---|
-| Service | `ECHOMANCER_TOKEN` | normal callers: add/search/context over their own scope, and promote their own memories |
+| Service | `ECHOMANCER_TOKEN` | normal callers: add/search/context over their own scope, and promote their own memories. With records on, also every [`/v1/records` route](#typed-records): write, confirm, reject, correct, list, export and resolve contradictions |
 | Read operator | `ECHOMANCER_READ_OPERATOR_TOKEN` | operator **reads**: stats, entity/fact/preference/reasoning inspection, dedup/consolidation dry-runs |
 | Write operator | `ECHOMANCER_WRITE_OPERATOR_TOKEN` | operator **writes**: entity/fact/preference adds, community rebuild |
 | Export operator | `ECHOMANCER_EXPORT_OPERATOR_TOKEN` | graph **export** |
@@ -188,6 +188,15 @@ the way out; source URIs, spans, authors, subjects and attributes lose only
 explicit credential shapes, so a commit hash or document id in a URI stays
 usable. The optional contradiction model check sends the compared records to
 `ECHOMANCER_RECORDS_MODEL` and never runs in `ECHOMANCER_LLM_FREE_SPACES`.
+
+**Who may change a record.** The service token is the only check. Any caller
+that holds it can write, confirm, reject, correct and export records, and
+resolve contradictions, in any space of the deployment's tenant. No operator
+token is needed, and none is accepted. `user_id`, `agent_id` and a resolution's
+`resolution_source` (`review` or `owner`) are stored as the caller states them;
+ECHOMANCER does not verify them. If only a person should confirm records or
+resolve contradictions, enforce that in the service in front of ECHOMANCER, or
+keep the service token away from callers that should only propose.
 
 ## Shared-entity read
 
