@@ -1,0 +1,9 @@
+# Run 14 — routing + Chain-of-Note (naive)
+# LOCOMO subset-3 context J: 71.4.
+# Does NOT compose naively (CoN parrots relative dates on temporal). Fixed by route-aware CoN — Run 15. Same flags; CoN CODE differs.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true

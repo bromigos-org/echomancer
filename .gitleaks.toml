@@ -1,0 +1,6 @@
+# gitleaks config: the default rules, no allowlist. Test fixtures that look
+# like credentials are named constants in the tests instead of being
+# allowlisted here. If a false positive ever needs an allowlist, pin the exact
+# value AND the file it lives in; never allowlist a path wholesale.
+[extend]
+useDefault = true

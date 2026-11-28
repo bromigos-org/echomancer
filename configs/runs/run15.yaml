@@ -1,0 +1,9 @@
+# Run 15 — routing + route-aware CoN
+# LOCOMO subset-3 context J: 73.2.
+# COMPOSES — route-aware CoN skips the temporal route. Same flags as Run 18; CoN CODE = route-aware (now in main).
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true

@@ -1,0 +1,6 @@
+# Run 5 — fact extraction at ingest
+# LOCOMO subset-3 context J: 71.2 / 70.4.
+# KEPT — the single biggest lever (+11.7; temporal 42->84).
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true

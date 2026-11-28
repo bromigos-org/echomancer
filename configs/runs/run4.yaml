@@ -1,0 +1,6 @@
+# Run 4 — LLM recall filter
+# LOCOMO subset-3 context J: 58.7.
+# REJECTED — flat, +6s/read.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_recall_filter_enabled: true

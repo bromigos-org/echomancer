@@ -1,0 +1,10 @@
+# Run 21 — enumeration CoN widening
+# LOCOMO subset-3 context J: 71.7.
+# REJECTED — multi-hop flat; instruction alone can't emit exact multi-item lists.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true
+echomancer_con_enumeration_enabled: true

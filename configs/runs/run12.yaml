@@ -1,0 +1,8 @@
+# Run 12 — entity-anchored graph traversal
+# LOCOMO subset-3 context J: 70.7.
+# REJECTED as a global flag — multi-hop went down.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_graph_traversal_enabled: true

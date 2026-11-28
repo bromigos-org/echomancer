@@ -1,0 +1,10 @@
+# Run 20 — speculative-inference CoN widening
+# LOCOMO subset-3 context J: 74.3.
+# TUNABLE — open-domain +9.5 on same store, adversarial cost. Not a keep on its own.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true
+echomancer_con_speculative_inference_enabled: true

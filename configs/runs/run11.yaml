@@ -1,0 +1,8 @@
+# Run 11 — adaptive per-query routing
+# LOCOMO subset-3 context J: 74.3.
+# On the Run 10 store. Routing composes each category's measured-best set.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true

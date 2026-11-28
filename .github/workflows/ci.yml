@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# PR runs are disposable, so keep only the newest per branch. Main pushes get
+# a group per commit instead: GitHub holds at most one pending run per group
+# and a newer run evicts the pending one, so a shared main group would drop
+# intermediate merges along with their post-merge tests and immutable
+# sha-<sha> image. Every main commit therefore runs. Deployments pin the image
+# by digest, not :latest, so an out-of-order :latest move cannot roll one back.
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: true
+          # The oldest Python pyproject allows, which every dependency has
+          # wheels for. Unpinned, uv took the newest it could download (3.15)
+          # on a runner whose system Python is 3.12, and had to
+          # build cffi and tiktoken from source.
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Format check
+        run: uv run ruff format --check
+
+      - name: Type check
+        run: uv run basedpyright
+
+      - name: Tests
+        run: uv run pytest -q
+
+  # Publishes ghcr.io/bromigos-org/echomancer: the immutable sha-<sha> tag, gated
+  # on the Trivy scan, then :latest. Deployments pin the image by digest: copy
+  # it from the job summary. Runs only on a push to main, never for a pull
+  # request, so a fork's change never runs with the package-write token. The
+  # workflow's own GITHUB_TOKEN is the only credential it uses.
+  docker:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/bromigos-org/echomancer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Push the immutable sha- tag only; :latest moves after the image scan.
+      # linux/amd64 only.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      # Trivy gate: fails on a CRITICAL with a fix available, reports HIGH
+      # into the job summary. Allowlist: .trivyignore.yaml.
+      - name: Scan image
+        run: .github/scripts/image-scan.sh "${IMAGE}@${{ steps.build.outputs.digest }}" "ghcr echomancer sha-${{ github.sha }}"
+
+      - name: Promote :latest
+        run: docker buildx imagetools create --tag "${IMAGE}:latest" "${IMAGE}@${{ steps.build.outputs.digest }}"
+
+      - name: Record digest
+        run: |
+          {
+            echo "### ghcr.io/bromigos-org/echomancer"
+            echo ""
+            echo "- tag: \`sha-${{ github.sha }}\`"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+            echo ""
+            echo "Pin this digest where you deploy ECHOMANCER."
+          } >> "$GITHUB_STEP_SUMMARY"

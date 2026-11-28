@@ -1,0 +1,37 @@
+# Run 25 — Community graph + multi-query rewrite experiment (LongMemEval_S)
+#
+# Config: Run 18 baseline PLUS community graph detection (open-domain target)
+# and multi-query rewrite on insufficient context (multi-hop + open-domain).
+#
+# Hypotheses:
+# - Community subgraph (echomancer_community_graph_enabled): targets the
+#   open-domain gap, after the community layer of Zep/Graphiti
+#   (arXiv:2501.13956).
+# - Multi-query rewrite (echomancer_query_rewrite_enabled): after EverMemOS
+#   (arXiv:2601.02163), targeting multi-hop (entity_pivot strategy) and
+#   temporal (temporal_calculation). Requires sufficiency check to trigger.
+#
+# Prerequisites:
+# - Rebuild communities before benchmarking:
+#     curl -X POST $ECHOMANCER_URL/v1/communities/rebuild \
+#       -H "Authorization: Bearer $ECHOMANCER_WRITE_OPERATOR_TOKEN" \
+#       -H "Content-Type: application/json" -d '{"scope": {...}}'
+#
+# Models, set in the harness's stack/.env (examples; use your endpoint's names):
+#   OPENAI_BASE_URL=https://your-endpoint.example/v1
+#   OPENAI_API_KEY=...
+#   ECHOMANCER_LLM=openai/gpt-4o-mini                   # extraction, routing, community summaries
+#   ECHOMANCER_QUERY_REWRITE_MODEL=openai/gpt-4o-mini
+#   ECHOMANCER_EMBEDDING=openai/text-embedding-3-small
+#   ECHOMANCER_EMBEDDING_DIMENSIONS=1536
+#
+# Deviations from Run 18: community graph + sufficiency check + query rewrite.
+# Benchmark results as a set: pending.
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true
+echomancer_community_graph_enabled: true
+echomancer_sufficiency_check_enabled: true
+echomancer_query_rewrite_enabled: true

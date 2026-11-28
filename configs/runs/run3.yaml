@@ -1,0 +1,6 @@
+# Run 3 — relevance ranking + compact rendering
+# LOCOMO subset-3 context J: 59.5.
+# CODE change (ranked facts reusing the vector path + compact rendering); no flags.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+# (no feature flags — all default off)

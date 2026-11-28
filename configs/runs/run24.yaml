@@ -1,0 +1,27 @@
+# Run 24 — LLM reranker experiment (LongMemEval_S primary target)
+#
+# Config: Run 18 baseline (extraction + entity graph + routing + CoN)
+# PLUS the listwise LLM reranker over the fused candidate pool.
+#
+# Hypothesis: Retrieval is the bottleneck on LongMemEval_S (full-context
+# oracle delta: 0.606 → 0.870), so a reranker over the fused pool should help.
+# ECHOMANCER's LLM reranker is already coded (echomancer_rerank_enabled) but has no
+# benchmark result as part of this set yet.
+#
+# Deviation from Run 18: adds echomancer_rerank_enabled=true.
+#
+# Models, set in the harness's stack/.env (examples; use your endpoint's names):
+#   OPENAI_BASE_URL=https://your-endpoint.example/v1
+#   OPENAI_API_KEY=...
+#   ECHOMANCER_LLM=openai/gpt-4o-mini                   # extraction + routing
+#   ECHOMANCER_RERANK_MODEL=openai/gpt-4o-mini          # reranker (overrides LLM)
+#   ECHOMANCER_EMBEDDING=openai/text-embedding-3-small
+#   ECHOMANCER_EMBEDDING_DIMENSIONS=1536
+#
+# Benchmark result as a set: pending.
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true
+echomancer_rerank_enabled: true

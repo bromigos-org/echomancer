@@ -1,0 +1,9 @@
+# Run 18 — + likelihood carve-out
+# LOCOMO subset-3 context J: 74.8 / 76.7.
+# THE REFERENCE / PREFERRED CONFIG (= configs/default.yaml). Same flags; CoN CODE = likelihood carve-out (in main). Full-LOCOMO re-measure (Run 23): excl-adv J 66.9-68.9.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true

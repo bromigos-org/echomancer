@@ -1,0 +1,22 @@
+# ECHOMANCER — DEFAULT config (Run 18, the LOCOMO benchmark-best).
+# Loaded AUTOMATICALLY when ECHOMANCER_CONFIG_FILE is unset, so ECHOMANCER runs its
+# best-scoring config out of the box. Set ECHOMANCER_CONFIG_FILE="" to opt out (safe
+# minimal defaults) or point it at another configs/runs/*.yaml.
+#
+# LOCOMO subset-3 context J: 74.8 excl-adv / 76.7 overall (frozen dev gate).
+# Full-LOCOMO (Run 23, all 10 conversations): excl-adv J 66.9-68.9 across two
+# judge models. See docs/BENCHMARKS.md for the runs and their judges.
+#
+# Fact extraction + adaptive routing make LLM calls (ingest / per read), so
+# set ECHOMANCER_LLM to a capable chat model (ECHOMANCER_LLM, ECHOMANCER_EMBEDDING and
+# ECHOMANCER_EMBEDDING_DIMENSIONS have no default). The LOCOMO runs used
+# Qwen3-Embedding-0.6B (1024-dim); see the LongMemEval config for the
+# hosted-embedding + scoped-dense variant.
+#
+# All other feature flags stay at their safe defaults (off). See configs/runs/
+# for every measured run's config and configs/README.md for the index.
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true

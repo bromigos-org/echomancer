@@ -1,0 +1,9 @@
+# Run 9 — hybrid + verbatim + supersession STACKED
+# LOCOMO subset-3 context J: 57.9.
+# CRASHED -13.3 — features do NOT compose globally. Proves per-query routing is required.
+# Loads onto current ECHOMANCER code (flags only; CODE-level changes are in main).
+
+echomancer_fact_extraction_enabled: true
+echomancer_hybrid_retrieval_enabled: true
+echomancer_read_supersession_enabled: true
+echomancer_fact_verbatim_expansion_enabled: true

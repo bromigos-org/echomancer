@@ -1,0 +1,10 @@
+# Run 22 — entity-grouped rendering (GRAVITY)
+# LOCOMO subset-3 context J: 71.9.
+# REJECTED — multi-hop 39.2->36.5; grouping disrupted dense-rank order.
+# The entity-grouped rendering code was removed after this run, so the run is
+# not reproducible with this code: this file loads the Run 18 flags only.
+
+echomancer_fact_extraction_enabled: true
+echomancer_entity_graph_enabled: true
+echomancer_adaptive_routing_enabled: true
+echomancer_chain_of_note_enabled: true
