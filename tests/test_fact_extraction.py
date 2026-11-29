@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from openai import APIConnectionError
 
@@ -398,4 +398,4 @@ class FailingExtractor:
         new_turns: Sequence[ConversationTurn],
     ) -> MemoryUnitExtraction | None:
         _ = (conversation_date, context_turns, new_turns)
-        raise APIConnectionError(request=httpx.Request("POST", "http://litellm.local"))
+        raise APIConnectionError(request=httpx2.Request("POST", "http://litellm.local"))

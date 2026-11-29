@@ -19,7 +19,6 @@ _ = environ.setdefault("NEO4J_PASSWORD", "inert-password")
 _ = environ.setdefault("LITELLM_BASE_URL", "http://litellm.local/v1")
 _ = environ.setdefault("LITELLM_API_KEY", "inert-litellm-key")
 
-import httpx  # noqa: E402
 import httpx2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from neo4j_agent_memory import MemorySettings  # noqa: E402
@@ -480,7 +479,7 @@ class FailingRecallFilter:
         candidates: Sequence[str],
     ) -> RecallSelection | None:
         _ = (query, candidates)
-        raise APIConnectionError(request=httpx.Request("POST", "http://litellm.test"))
+        raise APIConnectionError(request=httpx2.Request("POST", "http://litellm.test"))
 
 
 @dataclass(slots=True)

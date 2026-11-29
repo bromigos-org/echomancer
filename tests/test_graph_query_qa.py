@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 from openai import APIConnectionError
 
@@ -296,7 +296,7 @@ def test_proxy_model_name_strips_litellm_openai_prefix() -> None:
 class _ExplodingPlanner:
     async def plan_query(self, request: GraphContextRequest) -> GraphQueryPlan | None:
         del request
-        raise APIConnectionError(request=httpx.Request("POST", "http://litellm.test"))
+        raise APIConnectionError(request=httpx2.Request("POST", "http://litellm.test"))
 
 
 @pytest.mark.anyio
