@@ -54,7 +54,8 @@ jobs:
   # The typed-record store and the privacy erasure of records against a real
   # Neo4j: the version compose.yaml deploys, pinned by digest. The unit suite
   # above fakes Cypher; this job runs the same queries through the memory
-  # SDK's Bolt surfaces (tests/test_records_neo4j.py, skipped elsewhere).
+  # SDK's Bolt surfaces (tests/test_records_neo4j.py, skipped elsewhere), and
+  # checks the SDK's connect() keeps the 0.5.0 schema (tests/test_sdk_schema_neo4j.py).
   neo4j:
     runs-on: ubuntu-latest
     permissions:
@@ -90,10 +91,10 @@ jobs:
         run: uv sync --locked
 
       # -rs lists skips; a skip here would mean the service is not reached.
-      - name: Records on Neo4j
+      - name: Records and SDK schema on Neo4j
         run: |
           set -o pipefail
-          uv run pytest -q -rs tests/test_records_neo4j.py | tee pytest.log
+          uv run pytest -q -rs tests/test_records_neo4j.py tests/test_sdk_schema_neo4j.py | tee pytest.log
           if grep -q SKIPPED pytest.log; then
             echo "the Neo4j tests were skipped" >&2
             exit 1

@@ -117,6 +117,12 @@ for the in-query scope re-check).
 **`Entity`**: `id`, `name`, `normalized` (dedup key), `tenant_id`, `user_id`,
 `created_at`.
 
+The memory SDK's own entity resolution (merging different surface forms onto
+one entity, on by default since SDK 0.7) is off on purpose, and so are its
+first-connect backfills and post-0.5.0 indexes. They stay off until a
+separate, tested change turns resolution on; see
+[provider-surface.md](provider-surface.md), deviation 7.
+
 Metadata is stored as a JSON string on nodes (an SDK deviation); the gateway
 parses, scope-re-checks, and redacts it before it reaches a prompt.
 
