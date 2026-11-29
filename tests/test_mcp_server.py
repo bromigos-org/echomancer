@@ -16,7 +16,8 @@ _ = environ.setdefault("LITELLM_BASE_URL", "http://litellm.local/v1")
 _ = environ.setdefault("LITELLM_API_KEY", "inert-litellm-key")
 
 from fastapi.testclient import TestClient  # noqa: E402
-from mcp.server.fastmcp.exceptions import ToolError  # noqa: E402
+from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
+from mcp.types import CallToolResult  # noqa: E402
 from pydantic import TypeAdapter  # noqa: E402
 
 from echomancer.backend import MemoryBackend  # noqa: E402
@@ -186,9 +187,10 @@ def test_mcp_mount_requires_bearer_token(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def _structured(result: object) -> JsonObject:
-    assert isinstance(result, tuple)
-    content = cast("tuple[object, object]", result)
-    return _JSON_OBJECT_ADAPTER.validate_python(content[1])
+    assert isinstance(result, CallToolResult)
+    assert result.is_error is False
+    structured = cast("object", result.structured_content)
+    return _JSON_OBJECT_ADAPTER.validate_python(structured)
 
 
 def _get_backend(stub: "StubMemoryBackend") -> Callable[[], MemoryBackend]:

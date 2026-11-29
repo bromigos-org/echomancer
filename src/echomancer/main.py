@@ -21,7 +21,11 @@ from echomancer.federation import (
     UnknownPeerError,
 )
 from echomancer.llm_clients import close_shared_openai_clients
-from echomancer.mcp_server import BearerTokenMiddleware, build_mcp_server
+from echomancer.mcp_server import (
+    BearerTokenMiddleware,
+    build_mcp_server,
+    mcp_http_app,
+)
 from echomancer.models import (
     ContextRequest,
     ContextResponse,
@@ -125,7 +129,7 @@ def create_app(
         app.mount(
             "/mcp",
             BearerTokenMiddleware(
-                app=mcp_server.streamable_http_app(),
+                app=mcp_http_app(mcp_server),
                 token=settings.echomancer_token,
             ),
         )
