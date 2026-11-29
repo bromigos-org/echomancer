@@ -17,7 +17,7 @@ _ = environ.setdefault("NEO4J_PASSWORD", "inert-password")
 _ = environ.setdefault("LITELLM_BASE_URL", "http://litellm.local/v1")
 _ = environ.setdefault("LITELLM_API_KEY", "inert-litellm-key")
 
-import httpx  # noqa: E402
+import httpx2  # noqa: E402
 from neo4j_agent_memory import MemorySettings  # noqa: E402
 from neo4j_agent_memory.memory.long_term import Fact  # noqa: E402
 from openai import APIConnectionError  # noqa: E402
@@ -1455,7 +1455,7 @@ class FailingUnitExtractor:
         new_turns: Sequence[ConversationTurn],
     ) -> MemoryUnitExtraction | None:
         _ = (conversation_date, context_turns, new_turns)
-        raise APIConnectionError(request=httpx.Request("POST", "http://litellm.local"))
+        raise APIConnectionError(request=httpx2.Request("POST", "http://litellm.local"))
 
 
 @dataclass(frozen=True, slots=True)
