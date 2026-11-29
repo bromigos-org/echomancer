@@ -869,6 +869,7 @@ class Neo4jAgentMemoryBackend:
     def __init__(  # noqa: PLR0913 - One injection seam per LLM collaborator.
         self,
         settings: Settings,
+        *,
         memory_client_factory: MemoryClientFactory | None = None,
         graph_store: StructuredGraphStore | None = None,
         skill_registry: SkillRegistry | None = None,
@@ -3049,8 +3050,8 @@ class Neo4jAgentMemoryBackend:
         scope_fragments: list[JsonValue],
         dense: list[StoredMemory],
         decision: RouteDecision,
-        filter_superseded: bool = False,
         *,
+        filter_superseded: bool = False,
         as_of: datetime | None = None,
     ) -> list[StoredMemory]:
         """Fuse the dense ranking with BM25 lexical candidates via RRF.

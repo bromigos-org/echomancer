@@ -68,8 +68,8 @@ def test_installed_sdk_version_and_project_pin_match_plan() -> None:
 
     installed_version = version("neo4j-agent-memory")
 
-    assert installed_version == "0.5.0"
-    assert '"neo4j-agent-memory[litellm]==0.5.0"' in pyproject
+    assert installed_version == "0.8.0"
+    assert '"neo4j-agent-memory[litellm]==0.8.0"' in pyproject
 
 
 def test_current_backend_assumptions_match_installed_sdk() -> None:
@@ -308,11 +308,11 @@ CAPABILITY_MATRIX = (
         CapabilityStatus.PRESENT,
     ),
     CapabilitySpec(
-        "GLiNEREntityExtractor",
-        "neo4j_agent_memory.extraction.gliner_extractor",
-        ("GLiNEREntityExtractor",),
-        CapabilityStatus.DIFFERENTLY_NAMED,
-        notes="present in submodule, not top-level extraction export",
+        "GLiNER2Extractor",
+        "neo4j_agent_memory.extraction",
+        ("GLiNER2Extractor",),
+        CapabilityStatus.PRESENT,
+        notes="0.7 removed GLiNER v1 (GLiNEREntityExtractor) for GLiNER2.5",
     ),
     CapabilitySpec(
         "LLMEntityExtractor",

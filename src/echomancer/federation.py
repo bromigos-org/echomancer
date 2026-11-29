@@ -141,7 +141,7 @@ class FederationGateway:
                         peer,
                         scope,
                         candidate,
-                        promoted_at,
+                        promoted_at=promoted_at,
                     )
                     for candidate in candidates
                 ],
@@ -183,6 +183,7 @@ class FederationGateway:
         peer: PeerConfig,
         scope: MemoryScope,
         candidate: MemoryPromoteCandidate,
+        *,
         promoted_at: str,
     ) -> MemoryPromotedRecord | MemoryPromoteFailure:
         request = MemoryAddRequest(

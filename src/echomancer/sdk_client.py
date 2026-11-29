@@ -23,7 +23,10 @@ from typing import (
 )
 from uuid import UUID
 
+import neo4j_agent_memory
 from neo4j_agent_memory import MemoryConfig, MemorySettings, Neo4jConfig
+from neo4j_agent_memory.config.settings import ResolutionConfig, SchemaConfig
+from neo4j_agent_memory.graph.schema import SchemaManager
 from neo4j_agent_memory.llm.adapters.litellm import (
     LiteLLMEmbeddingProvider,
     LiteLLMProvider,
@@ -490,6 +493,75 @@ def fact_extraction_extra_body(settings: Settings) -> JsonObject | None:
     return {**(body or {}), "chat_template_kwargs": {"enable_thinking": False}}
 
 
+# Entity resolution stays off on purpose, and the SDK may not migrate the graph
+# on connect. neo4j-agent-memory 0.7 turned ingest-time entity resolution on
+# by default (merged entities, alias lists, pending SAME_AS edges) and added
+# one-time backfills that rewrite existing RELATED_TO edges and :Entity lookup
+# keys on the first connect. ECHOMANCER keeps its pre-0.7 write behaviour
+# until a separate, tested change turns resolution on. Both values are pinned
+# here, not left to SDK defaults; tests/test_sdk_write_behaviour.py proves it.
+RESOLVE_ON_INGEST: Final[bool] = False
+BACKFILL_RELATION_TYPES: Final[bool] = False
+
+# Schema objects the SDK's connect() creates that 0.5.0 did not: the 0.7
+# entity-resolution blocking indexes and the ontology store's constraints and
+# index. With resolution off nothing reads them, so PinnedSchemaManager skips
+# them and the production graph keeps the 0.5.0 schema.
+SDK_SCHEMA_ADDED_AFTER_0_5: Final[frozenset[str]] = frozenset(
+    {
+        "entity_name_key_idx",
+        "entity_name_key_text_idx",
+        "entity_surface_keys_idx",
+        "ontology_id",
+        "ontology_lock_id",
+        "ontology_name_idx",
+        "ontology_version_id",
+    }
+)
+
+
+class PinnedSchemaManager(SchemaManager):
+    """The SDK schema setup without the objects added after 0.5.0."""
+
+    @override
+    async def _create_constraint(
+        self,
+        constraint_name: str,
+        label: str,
+        property_name: str,
+    ) -> None:
+        if constraint_name in SDK_SCHEMA_ADDED_AFTER_0_5:
+            return
+        await super()._create_constraint(constraint_name, label, property_name)
+
+    @override
+    async def _create_index(
+        self,
+        index_name: str,
+        label: str,
+        property_name: str,
+        *,
+        text: bool = False,
+    ) -> None:
+        if index_name in SDK_SCHEMA_ADDED_AFTER_0_5:
+            return
+        await super()._create_index(index_name, label, property_name, text=text)
+
+
+def pin_sdk_schema_manager() -> None:
+    """Make ``MemoryClient.connect()`` build :class:`PinnedSchemaManager`.
+
+    The SDK has no setting for which indexes connect() creates: it builds the
+    ``SchemaManager`` named in the ``neo4j_agent_memory`` package namespace.
+    Rebinding that name is the only seam, so this runs once at import and
+    covers every client in the process.
+    """
+    neo4j_agent_memory.SchemaManager = PinnedSchemaManager
+
+
+pin_sdk_schema_manager()
+
+
 def build_memory_settings(settings: Settings) -> MemorySettings:
     return MemorySettings(
         backend="bolt",
@@ -515,6 +587,8 @@ def build_memory_settings(settings: Settings) -> MemorySettings:
             extra_body=litellm_extra_body(settings),
         ),
         memory=build_memory_config(settings),
+        resolution=ResolutionConfig(resolve_on_ingest=RESOLVE_ON_INGEST),
+        schema_config=SchemaConfig(backfill_relation_types=BACKFILL_RELATION_TYPES),
     )
 
 
