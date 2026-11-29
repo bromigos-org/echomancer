@@ -10,8 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, TypeAdapter
 from starlette.datastructures import Headers
@@ -44,15 +44,10 @@ _EDIT_DISABLED_DETAIL: Final[str] = "Memory editing is disabled by service polic
 def build_mcp_server(  # noqa: C901 - tool grouping is intentional.
     settings: Settings,
     get_backend: Callable[[], MemoryBackend],
-) -> FastMCP:
-    server = FastMCP(
+) -> MCPServer:
+    server = MCPServer(
         name="echomancer",
         instructions="Scoped long-term memory tools backed by the ECHOMANCER gateway.",
-        streamable_http_path="/",
-        stateless_http=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=False,
-        ),
     )
 
     @server.tool(
@@ -151,6 +146,23 @@ def build_mcp_server(  # noqa: C901 - tool grouping is intentional.
         }
 
     return server
+
+
+def mcp_http_app(server: MCPServer) -> ASGIApp:
+    """Build the stateless streamable-HTTP app mounted at ``/mcp``.
+
+    mcp 2 moved the transport options off the server constructor. Rebinding
+    protection stays off explicitly: left unset, the SDK enables it for its
+    default ``127.0.0.1`` host and would answer 421 to every request that
+    reaches the mount through a real hostname.
+    """
+    return server.streamable_http_app(
+        streamable_http_path="/",
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False,
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
