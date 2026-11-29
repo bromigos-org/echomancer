@@ -329,5 +329,5 @@ def _require_known_tokens(
 ) -> None:
     unknown = tokens - allowed
     if unknown:
-        reason = f"unknown {token_type}: {sorted(unknown)[0]}"
+        reason = f"unknown {token_type}: {min(unknown)}"
         raise GraphQueryValidationError(reason)

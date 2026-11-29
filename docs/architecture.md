@@ -20,7 +20,7 @@ prompt-safe `sections[]` rather than raw storage payloads.
         │    read:  query_router, recall_filter, supersession,│
         │           reranker, sufficiency, *_traversal, graph │
         ├────────────────────────────────────────────────────┤
-        │  SDK / store (sdk_client, graph_memory_store)       │  neo4j-agent-memory 0.5.0
+        │  SDK / store (sdk_client, graph_memory_store)       │  neo4j-agent-memory 0.8.0
         └───────────────┬───────────────────────┬────────────┘
                         │                       │
                    Neo4j graph            LiteLLM (LLM + embeddings)
