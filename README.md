@@ -376,3 +376,7 @@ benchmark dataset is included in this repository.
 
 No licence has been granted yet for ECHOMANCER's own code. Third-party parts
 keep their own licences (see the notices file).
+
+## Licence
+
+The code is licensed `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
