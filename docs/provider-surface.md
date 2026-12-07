@@ -327,6 +327,8 @@ These are consequences of the installed SDK and are the closest safe equivalents
 
 ## MCP server
 
+The server is off by default. What it needs before it is switched on (MCP 2026-07-28: OAuth instead of the static bearer, a Server Card, tool annotations, DNS-rebinding protection) is in [mcp-2026-07-28.md](mcp-2026-07-28.md).
+
 - Official `mcp` Python SDK, streamable-HTTP transport, mounted in the FastAPI app at `/mcp`.
 - Feature-flagged by `ECHOMANCER_MCP_ENABLED` (default `false`); requires the same bearer token, enforced by an ASGI wrapper in front of the MCP transport. DNS-rebinding protection in the MCP transport is disabled because ECHOMANCER terminates auth itself and is meant to be served under the deployment's own hostname behind a reverse proxy.
 - Exactly six tools:
