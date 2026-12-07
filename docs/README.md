@@ -23,6 +23,7 @@ Start with the guide that matches your job.
 |---|---|
 | [configuration.md](configuration.md) | Every setting, its default and the preferred config |
 | [provider-surface.md](provider-surface.md) | The `/v1/memories` contract, the filter DSL and the MCP server |
+| [mcp-2026-07-28.md](mcp-2026-07-28.md) | What the MCP server needs before it's switched on: OAuth, a Server Card, MCP 2026-07-28 |
 | [security.md](security.md) | Token classes, scope enforcement, redaction and federation |
 | [architecture.md](architecture.md) | Layers, request flow and the module map |
 | [data-model.md](data-model.md) | Neo4j labels, relationships, properties and the scope fields |
