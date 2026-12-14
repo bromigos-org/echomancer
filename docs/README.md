@@ -22,6 +22,7 @@ Start with the guide that matches your job.
 | Doc | What it covers |
 |---|---|
 | [configuration.md](configuration.md) | Every setting, its default and the preferred config |
+| [portability.md](portability.md) | Memories out to other tools and in from them; where the open memory standards stand |
 | [provider-surface.md](provider-surface.md) | The `/v1/memories` contract, the filter DSL and the MCP server |
 | [mcp-2026-07-28.md](mcp-2026-07-28.md) | What the MCP server needs before it's switched on: OAuth, a Server Card, MCP 2026-07-28 |
 | [security.md](security.md) | Token classes, scope enforcement, redaction and federation |
