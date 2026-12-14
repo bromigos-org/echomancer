@@ -760,6 +760,53 @@ class MemoryPromoteResponse(ContractModel):
     failed: list[MemoryPromoteFailure] = Field(default_factory=list)
 
 
+type MemoryPortableFormat = Literal["echomancer-jsonl", "markdown", "mcp-memory"]
+
+
+class MemoryExportRequest(ContractModel):
+    """Take a scope's memories out, in a format another tool reads."""
+
+    scope: MemoryScope
+    format: MemoryPortableFormat = "echomancer-jsonl"
+    filters: JsonObject | None = None
+    limit: int = Field(default=1000, ge=1, le=5000)
+
+
+class MemoryExportResponse(ContractModel):
+    format: MemoryPortableFormat
+    media_type: str = Field(min_length=1)
+    count: int = Field(ge=0)
+    total: int = Field(ge=0)
+    truncated: bool
+    content: str
+
+
+class MemoryImportRequest(ContractModel):
+    """Bring memories in from another tool's export, one verbatim memory each."""
+
+    scope: MemoryScope
+    format: MemoryPortableFormat = "markdown"
+    content: str = Field(min_length=1, max_length=1_048_576)
+    source: str = Field(default="import", min_length=1, max_length=64)
+    dry_run: bool = True
+
+
+class MemoryImportItem(ContractModel):
+    content: str = Field(min_length=1)
+    metadata: JsonObject = Field(default_factory=dict)
+    memory_id: str | None = Field(default=None, min_length=1, exclude_if=_is_none)
+    event: MemoryAddEvent | None = Field(default=None, exclude_if=_is_none)
+
+
+class MemoryImportResponse(ContractModel):
+    format: MemoryPortableFormat
+    dry_run: bool
+    count: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    items: list[MemoryImportItem] = Field(default_factory=list)
+    failed: list[str] = Field(default_factory=list)
+
+
 class GraphContextRequest(ContractModel):
     scope: MemoryScope
     query: str = Field(min_length=1)

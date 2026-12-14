@@ -259,6 +259,7 @@ extraction, the entity graph, adaptive routing and Chain-of-Note.
 |---|---|
 | Health | `GET /health`, `GET /ready`, `GET /v1/diagnostics` |
 | Memory | `POST /v1/memories`, `/v1/memories/search`, `/v1/memories/list`, `/v1/memories/promote` |
+| Portability | `POST /v1/memories/export`, `/v1/memories/import`: Markdown, the MCP memory server's JSON Lines, or ECHOMANCER's own ([docs/portability.md](docs/portability.md)) |
 | Context | `POST /v1/memory/context`, `/v1/graph/context`, `/v1/reasoning/context` |
 | Ingestion | `POST /v1/messages`, `/v1/events`, `/v1/events/batch`, `/v1/memory/extraction/preview` |
 | Editing | `PATCH` and `DELETE /v1/memories/{memory_id}`, when `ECHOMANCER_MEMORY_EDIT_ENABLED=true` |
