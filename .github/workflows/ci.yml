@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+    # A release: vX.Y.Z publishes the image as :X.Y.Z too (docker job below).
+    tags:
+      - "v*"
 
 # PR runs are disposable, so keep only the newest per branch. Main pushes get
 # a group per commit instead: GitHub holds at most one pending run per group
@@ -12,8 +15,10 @@ on:
 # intermediate merges along with their post-merge tests and immutable
 # sha-<sha> image. Every main commit therefore runs. Deployments pin the image
 # by digest, not :latest, so an out-of-order :latest move cannot roll one back.
+# A release tag on a main commit gets its own group (the ref is in it), so it
+# never evicts that commit's main run, nor the main run it.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -100,13 +105,15 @@ jobs:
             exit 1
           fi
 
-  # Publishes ghcr.io/bromigos-org/echomancer: the immutable sha-<sha> tag, gated
-  # on the Trivy scan, then :latest. Deployments pin the image by digest: copy
-  # it from the job summary. Runs only on a push to main, never for a pull
-  # request, so a fork's change never runs with the package-write token. The
-  # workflow's own GITHUB_TOKEN is the only credential it uses.
+  # Publishes ghcr.io/bromigos-org/echomancer. A push to main: the immutable
+  # sha-<sha> tag, gated on the Trivy scan, then :latest. A release tag vX.Y.Z
+  # (it must match pyproject.toml's version): :X.Y.Z, gated the same way, then
+  # :latest. Deployments pin the image by digest: copy it from the job summary.
+  # Runs only on a push, never for a pull request, so a fork's change never runs
+  # with the package-write token. The workflow's own GITHUB_TOKEN is the only
+  # credential it uses.
   docker:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [test, neo4j]
     runs-on: ubuntu-latest
     permissions:
@@ -119,6 +126,31 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The tag this run pushes: sha-<sha> on main; X.Y.Z for a release tag,
+      # which must be vX.Y.Z and equal pyproject.toml's version.
+      - name: Image tag
+        id: tag
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$REF" = refs/heads/main ]; then
+            echo "tag=sha-$SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="${REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::a release tag is vX.Y.Z, not $REF_NAME"
+            exit 1
+          fi
+          declared="$(sed -n -E 's/^version = "([^"]+)"$/\1/p' pyproject.toml | head -n 1)"
+          if [ "$version" != "$declared" ]; then
+            echo "::error::tag $REF_NAME but pyproject.toml says version $declared"
+            exit 1
+          fi
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
@@ -128,8 +160,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Push the immutable sha- tag only; :latest moves after the image scan.
-      # linux/amd64 only.
+      # Push the immutable sha- tag (or the release's X.Y.Z) only; :latest
+      # moves after the image scan. linux/amd64 only.
       - name: Build and push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -137,15 +169,16 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tag.outputs.version || format('sha-{0}', github.sha) }}
 
       # Trivy gate: fails on a CRITICAL with a fix available, reports HIGH
       # into the job summary. Allowlist: .trivyignore.yaml.
       - name: Scan image
-        run: .github/scripts/image-scan.sh "${IMAGE}@${{ steps.build.outputs.digest }}" "ghcr echomancer sha-${{ github.sha }}"
+        run: .github/scripts/image-scan.sh "${IMAGE}@${{ steps.build.outputs.digest }}" "ghcr echomancer ${{ steps.tag.outputs.tag }}"
 
       - name: Promote :latest
         run: docker buildx imagetools create --tag "${IMAGE}:latest" "${IMAGE}@${{ steps.build.outputs.digest }}"
@@ -155,7 +188,7 @@ jobs:
           {
             echo "### ghcr.io/bromigos-org/echomancer"
             echo ""
-            echo "- tag: \`sha-${{ github.sha }}\`"
+            echo "- tag: \`${{ steps.tag.outputs.tag }}\`"
             echo "- digest: \`${{ steps.build.outputs.digest }}\`"
             echo ""
             echo "Pin this digest where you deploy ECHOMANCER."
