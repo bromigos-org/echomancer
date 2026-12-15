@@ -300,7 +300,9 @@ measure a change.
   and every push to `main`, and a `neo4j` job runs the typed-record queries
   against a `neo4j:5.26` service container. A push to `main` also builds
   `ghcr.io/bromigos-org/echomancer:sha-<commit>`, scans it with Trivy, then moves
-  `:latest` to it. The job summary records the image digest.
+  `:latest` to it. A release tag `vX.Y.Z` (equal to `pyproject.toml`'s version)
+  publishes `:X.Y.Z` the same way, scanned, then moves `:latest` to it. The job
+  summary records the image digest.
 - [`gitleaks.yml`](.github/workflows/gitleaks.yml) scans for secrets on every
   pull request and every push to `main`.
 
@@ -375,8 +377,7 @@ record contradiction check from Graphiti (Apache-2.0). The attributions and
 the licence texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No
 benchmark dataset is included in this repository.
 
-No licence has been granted yet for ECHOMANCER's own code. Third-party parts
-keep their own licences (see the notices file).
+Third-party parts keep their own licences (see the notices file).
 
 ## Licence
 
