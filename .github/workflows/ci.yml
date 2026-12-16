@@ -67,8 +67,9 @@ jobs:
       contents: read
     services:
       neo4j:
-        # neo4j:5.26
-        image: neo4j@sha256:c5fd91e41d44858ea678813fd53f8e60602e771a7656c502385247ffbcb0aec0
+        # neo4j:5.26, Docker's official image through Amazon's public mirror (the same digest): GitHub's
+        # runners can't pull from Docker Hub since 2026-12-16 ("incorrect username or password")
+        image: public.ecr.aws/docker/library/neo4j@sha256:c5fd91e41d44858ea678813fd53f8e60602e771a7656c502385247ffbcb0aec0
         env:
           NEO4J_AUTH: neo4j/ci-records-test
         ports:
@@ -112,6 +113,43 @@ jobs:
   # Runs only on a push, never for a pull request, so a fork's change never runs
   # with the package-write token. The workflow's own GITHUB_TOKEN is the only
   # credential it uses.
+  # Every image CI starts in comes from a registry that needs no login. Since 2026-12-16 GitHub's
+  # runners can't pull from Docker Hub: they send it credentials of their own, which it refuses
+  # ("incorrect username or password", then 429s; bromigos-org/bromigOS#595). This fails, by name,
+  # when a workflow or the Dockerfile names a Docker Hub image, or when one of them does not pull.
+  images:
+    name: No CI image from Docker Hub, and every one pulls
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every image names a registry that needs no login
+        run: |
+          set -euo pipefail
+          refs=$(grep -HnE '^\s*(image|container):\s*[^$[:space:]]|^FROM\s' .github/workflows/*.yml Dockerfile \
+            | grep -v '^[^:]*:[0-9]*:\s*#' || true)
+          echo "$refs"
+          bad=$(echo "$refs" | grep -vE '(image|container):\s*(ghcr\.io|public\.ecr\.aws|quay\.io)/|FROM\s+(ghcr\.io|public\.ecr\.aws|quay\.io)/' || true)
+          if [ -n "$bad" ]; then
+            echo "::error title=A Docker Hub image in CI::$bad (use public.ecr.aws/docker/library/<name> for Docker's official images, the same digests)"
+            exit 1
+          fi
+          echo "$refs" | sed -E 's/.*(image|container):\s*//; s/^.*FROM\s+//; s/\s.*//' | sort -u > /tmp/images
+      - name: Every image pulls on GitHub's runner
+        run: |
+          set -uo pipefail
+          failed=0
+          while read -r image; do
+            if out=$(docker pull --quiet "$image" 2>&1); then echo "ok      $image"
+            else echo "::error title=An image CI starts does not pull::$image: $(echo "$out" | tail -1)"; failed=1; fi
+          done < /tmp/images
+          exit $failed
+
   docker:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [test, neo4j]
