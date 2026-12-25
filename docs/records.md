@@ -193,7 +193,7 @@ that calls ECHOMANCER. Details: [security.md](security.md#typed-records).
 
 ## Over MCP
 
-Records are HTTP only for now. The `/mcp` server's six tools are memory tools;
+Records are HTTP only for now. The `/mcp` server's eight tools are memory tools;
 none writes, confirms or corrects a record. With records on, MCP
 `search_memory` and `get_context` do return records, but only those of the
 `mcp` space that the MCP tools are pinned to, and only the HTTP API can write

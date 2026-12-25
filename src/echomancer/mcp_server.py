@@ -8,12 +8,12 @@ the whole mount is feature-flagged behind ``ECHOMANCER_MCP_ENABLED``.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -27,18 +27,25 @@ from echomancer.models import (
     MemoryAddRequest,
     MemoryContextRequest,
     MemoryDeleteRequest,
+    MemoryExportRequest,
+    MemoryImportRequest,
     MemoryListRequest,
     MemoryMessage,
     MemoryScope,
     MemorySearchRequest,
     MemoryVisibility,
 )
+from echomancer.portability import PortableFormatError
+from echomancer.portability_ops import export_memories, import_memories
 from echomancer.redaction import redact_secrets
 from echomancer.settings import Settings
 
 _JSON_OBJECT_ADAPTER: Final[TypeAdapter[JsonObject]] = TypeAdapter(JsonObject)
 _MCP_SPACE_ID: Final[str] = "mcp"
 _EDIT_DISABLED_DETAIL: Final[str] = "Memory editing is disabled by service policy."
+
+# The MCP tools move memories as JSON Lines only; Markdown stays on HTTP.
+type McpPortableFormat = Literal["echomancer-jsonl", "mcp-memory"]
 
 
 def build_mcp_server(  # noqa: C901 - tool grouping is intentional.
@@ -133,6 +140,59 @@ def build_mcp_server(  # noqa: C901 - tool grouping is intentional.
             raise ToolError(error.detail) from error
 
     @server.tool(
+        description=(
+            "Export a user's memories as one JSON Lines string in `content`: "
+            "echomancer-jsonl (lossless: a header line, then one line per "
+            "memory) or mcp-memory (the MCP memory server's entity file)."
+        ),
+    )
+    async def memory_export(
+        user_id: str,
+        format: McpPortableFormat = "echomancer-jsonl",  # noqa: A002 - matches HTTP.
+        limit: int = 1000,
+    ) -> JsonObject:
+        try:
+            request = MemoryExportRequest(
+                scope=_mcp_scope(settings, user_id),
+                format=format,
+                limit=limit,
+            )
+            return _payload(await export_memories(get_backend(), request))
+        except ValidationError as error:
+            raise ToolError(_validation_detail(error)) from error
+        except BackendRequestError as error:
+            raise ToolError(error.detail) from error
+
+    @server.tool(
+        description=(
+            "Import memories for a user from a JSON Lines string (echomancer-jsonl "
+            "or mcp-memory). dry_run defaults to true: it lists what would be "
+            "written and writes nothing. Set dry_run=false to write each memory "
+            "verbatim into the user's scope."
+        ),
+    )
+    async def memory_import(
+        content: str,
+        user_id: str,
+        format: McpPortableFormat = "echomancer-jsonl",  # noqa: A002 - matches HTTP.
+        source: str = "mcp",
+        dry_run: bool = True,
+    ) -> JsonObject:
+        try:
+            request = MemoryImportRequest(
+                scope=_mcp_scope(settings, user_id),
+                format=format,
+                content=content,
+                source=source,
+                dry_run=dry_run,
+            )
+            return _payload(await import_memories(get_backend(), request))
+        except ValidationError as error:
+            raise ToolError(_validation_detail(error)) from error
+        except PortableFormatError as error:
+            raise ToolError(str(error)) from error
+
+    @server.tool(
         description="Report service readiness and redacted backend diagnostics.",
     )
     async def get_status() -> JsonObject:
@@ -202,6 +262,13 @@ def _mcp_scope(settings: Settings, user_id: str) -> MemoryScope:
         session_id=f"{_MCP_SPACE_ID}:{user_id}",
         user_id=user_id,
         visibility=MemoryVisibility.PRIVATE_USER,
+    )
+
+
+def _validation_detail(error: ValidationError) -> str:
+    return "; ".join(
+        f"{'.'.join(str(part) for part in issue['loc'])}: {issue['msg']}"
+        for issue in error.errors()
     )
 
 

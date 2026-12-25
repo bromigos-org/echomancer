@@ -48,18 +48,20 @@ _EXPECTED_TOOLS = {
     "list_memories",
     "delete_memory",
     "get_status",
+    "memory_export",
+    "memory_import",
 }
 
 
 @pytest.mark.anyio
-async def test_mcp_server_registers_exactly_six_tools() -> None:
+async def test_mcp_server_registers_exactly_eight_tools() -> None:
     # Given: the MCP server built against the shared backend seam.
     server = build_mcp_server(Settings(), _get_backend(StubMemoryBackend()))
 
     # When: the tool registry is listed.
     tools = await server.list_tools()
 
-    # Then: exactly the six contract tools are exposed with descriptions.
+    # Then: exactly the eight contract tools are exposed with descriptions.
     assert {tool.name for tool in tools} == _EXPECTED_TOOLS
     assert all(tool.description for tool in tools)
 
