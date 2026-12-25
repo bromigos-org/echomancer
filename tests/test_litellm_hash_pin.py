@@ -53,14 +53,28 @@ def _pyproject_deps() -> list[Requirement]:
     return [Requirement(dep) for dep in data["project"]["dependencies"]]
 
 
-def _pinned_version(name: str) -> str:
+def _declared(name: str) -> Requirement:
     matches = [req for req in _pyproject_deps() if req.name == name]
     assert len(matches) == 1, f"{name} must be declared exactly once"
-    specs = matches[0].specifiers
-    assert len(specs) == 1, f"{name}: one exact pin, got {specs}"
-    operator, version = specs[0]
-    assert operator == "==", f"{name} must be pinned with ==, not a range"
-    assert "*" not in version, f"{name}: no wildcard in the pin"
+    return matches[0]
+
+
+EXACT_VERSION = re.compile(r"^\d+(?:\.\d+)*$")
+
+
+def exact_pin(req: Requirement) -> str | None:
+    """The version ``req`` pins with a single ``==``, or None if it floats."""
+    if len(req.specifiers) != 1:
+        return None
+    operator, version = req.specifiers[0]
+    if operator != "==" or not EXACT_VERSION.match(version):
+        return None
+    return version
+
+
+def _pinned_version(name: str) -> str:
+    version = exact_pin(_declared(name))
+    assert version, f"{name} must be pinned with one exact ==, not a range"
     return version
 
 
@@ -103,13 +117,39 @@ def _requirements_entries() -> list[tuple[str, str, set[str]]]:
 
 
 def test_litellm_is_pinned_exactly_in_pyproject() -> None:
-    assert _pinned_version("litellm")
+    req = _declared("litellm")
+    assert len(req.specifiers) == 1, req.specifiers
+    operator, version = req.specifiers[0]
+    assert operator == "==", f"litellm pinned with {operator}, not =="
+    assert exact_pin(req) == version, f"litellm=={version} is not one release"
 
 
 def test_neo4j_agent_memory_carrying_litellm_is_pinned_exactly() -> None:
-    req = next(r for r in _pyproject_deps() if r.name == "neo4j-agent-memory")
-    assert "litellm" in req.extras
-    assert _pinned_version("neo4j-agent-memory")
+    req = _declared("neo4j-agent-memory")
+    assert "litellm" in req.extras, req.extras
+    assert len(req.specifiers) == 1, req.specifiers
+    operator, version = req.specifiers[0]
+    assert operator == "==", f"neo4j-agent-memory pinned with {operator}, not =="
+    assert exact_pin(req) == version, version
+
+
+FLOATING = [
+    "litellm",
+    "litellm>=1.111.1",
+    "litellm~=1.111",
+    "litellm==1.*",
+    "litellm===1.111.1",
+    "litellm==1.111.1,!=1.111.2",
+    "litellm<2",
+]
+
+
+def test_exact_pin_refuses_every_floating_form() -> None:
+    # The pin checks above rest on exact_pin; show it says no to each way a
+    # requirement can float, and yes to the one exact form.
+    for line in FLOATING:
+        assert exact_pin(Requirement(line)) is None, line
+    assert exact_pin(Requirement("litellm==1.111.1")) == "1.111.1"
 
 
 def test_lock_holds_the_pinned_litellm_with_sha256_hashes() -> None:
@@ -182,6 +222,7 @@ if __name__ == "__main__":
     for test in [
         test_litellm_is_pinned_exactly_in_pyproject,
         test_neo4j_agent_memory_carrying_litellm_is_pinned_exactly,
+        test_exact_pin_refuses_every_floating_form,
         test_lock_holds_the_pinned_litellm_with_sha256_hashes,
         test_requirements_litellm_line_is_exact_and_hashed_like_the_lock,
         test_every_requirement_is_exact_and_hashed,
