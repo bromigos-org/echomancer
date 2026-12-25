@@ -40,12 +40,16 @@ from echomancer.models import (  # noqa: E402
     MemoryAddRequest,
     MemoryAddResponse,
     MemoryAddResult,
+    MemoryExportRequest,
+    MemoryImportRequest,
     MemoryListRequest,
     MemoryListResponse,
     MemoryRecord,
     MemoryScope,
+    MemoryVisibility,
 )
 from echomancer.portability import FORMAT_NAME  # noqa: E402
+from echomancer.portability_ops import export_memories, import_memories  # noqa: E402
 from echomancer.scope_policy import write_metadata  # noqa: E402
 from echomancer.settings import Settings  # noqa: E402
 
@@ -353,3 +357,61 @@ async def test_memory_import_refuses_text_that_is_not_json_lines() -> None:
             {"content": "", "user_id": "789", "dry_run": False},
         )
     assert stub.add_requests == []
+
+
+def _http_scope(user_id: str) -> MemoryScope:
+    return MemoryScope(
+        tenant_id="default",
+        space_id="app",
+        agent_id="assistant",
+        session_id=f"app:{user_id}",
+        user_id=user_id,
+        visibility=MemoryVisibility.PRIVATE_USER,
+    )
+
+
+@pytest.mark.anyio
+async def test_an_mcp_export_imports_over_http_and_the_other_way_round() -> None:
+    # Given: one memory added over MCP and one in an HTTP caller's scope.
+    stub = StoringMemoryBackend()
+    await _seed(stub, "789", "Prefers metric units")
+    _ = await stub.add_memories(
+        MemoryAddRequest(
+            scope=_http_scope("789"), content="Works in Python", infer=False
+        ),
+    )
+    server = build_mcp_server(Settings(), _get_backend(stub))
+
+    # When: the MCP export goes into the import the HTTP route calls,
+    exported = _structured(await server.call_tool("memory_export", {"user_id": "789"}))
+    content = exported["content"]
+    assert isinstance(content, str)
+    over_http = await import_memories(
+        cast("MemoryBackend", cast("object", stub)),
+        MemoryImportRequest(
+            scope=_http_scope("new"),
+            format="echomancer-jsonl",
+            content=content,
+            dry_run=False,
+        ),
+    )
+    # and the export the HTTP route calls goes into the MCP import.
+    http_export = await export_memories(
+        cast("MemoryBackend", cast("object", stub)),
+        MemoryExportRequest(scope=_http_scope("789")),
+    )
+    over_mcp = _structured(
+        await server.call_tool(
+            "memory_import",
+            {"content": http_export.content, "user_id": "new", "dry_run": False},
+        ),
+    )
+
+    # Then: each side read the other's JSON Lines and wrote into its own scope.
+    assert [item.content for item in over_http.items] == ["Prefers metric units"]
+    assert over_mcp["count"] == 1
+    assert stub.add_requests[-2].scope == _http_scope("new")
+    assert stub.add_requests[-2].content == "Prefers metric units"
+    assert stub.add_requests[-1].scope.space_id == "mcp"
+    assert stub.add_requests[-1].scope.user_id == "new"
+    assert stub.add_requests[-1].content == "Works in Python"
