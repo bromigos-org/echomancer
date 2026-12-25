@@ -1,0 +1,112 @@
+"""litellm is installed only at one exact version, verified by sha256 hash.
+
+litellm reaches the runtime through ``neo4j-agent-memory[litellm]``, whose extra
+leaves it unversioned. pyproject.toml pins it exactly, uv.lock records the
+sha256 of every artifact of that release (``uv sync --locked`` checks them), and
+requirements.txt (``uv export``) carries the same hashes for
+``pip install --require-hashes``. These tests keep the three in step.
+"""
+
+import re
+import tomllib
+from pathlib import Path
+from typing import cast
+
+from packaging.requirements import Requirement
+
+ROOT = Path(__file__).resolve().parent.parent
+SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _pyproject_deps() -> list[Requirement]:
+    data = cast(
+        "dict[str, dict[str, list[str]]]",
+        tomllib.loads((ROOT / "pyproject.toml").read_text()),
+    )
+    return [Requirement(dep) for dep in data["project"]["dependencies"]]
+
+
+def _pinned_version(name: str) -> str:
+    matches = [req for req in _pyproject_deps() if req.name == name]
+    assert len(matches) == 1, f"{name} must be declared exactly once"
+    specs = list(matches[0].specifier)
+    assert len(specs) == 1, f"{name}: one exact pin, got {matches[0].specifier}"
+    assert specs[0].operator == "==", f"{name} must be pinned with ==, not a range"
+    assert "*" not in specs[0].version, f"{name}: no wildcard in the pin"
+    return specs[0].version
+
+
+def _lock_package(name: str) -> dict[str, object]:
+    lock = cast(
+        "dict[str, list[dict[str, object]]]",
+        tomllib.loads((ROOT / "uv.lock").read_text()),
+    )
+    matches = [pkg for pkg in lock["package"] if pkg["name"] == name]
+    assert len(matches) == 1, f"uv.lock must hold exactly one {name}"
+    return matches[0]
+
+
+def _lock_hashes(name: str) -> set[str]:
+    pkg = _lock_package(name)
+    artifacts = cast("list[dict[str, str]]", pkg.get("wheels", []))
+    if "sdist" in pkg:
+        artifacts = [*artifacts, cast("dict[str, str]", pkg["sdist"])]
+    return {artifact["hash"] for artifact in artifacts}
+
+
+def _requirements_entries() -> dict[str, tuple[str, set[str]]]:
+    """Parse requirements.txt into ``name -> (requirement line, hashes)``."""
+    text = (ROOT / "requirements.txt").read_text()
+    entries: dict[str, tuple[str, set[str]]] = {}
+    for block in re.split(r"\n(?=[A-Za-z0-9])", text):
+        lines = [
+            line.strip().removesuffix("\\").strip()
+            for line in block.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        if not lines:
+            continue
+        head, *rest = lines
+        hashes = {
+            line.removeprefix("--hash=") for line in rest if line.startswith("--hash=")
+        }
+        entries[Requirement(head).name] = (head, hashes)
+    return entries
+
+
+def test_litellm_is_pinned_exactly_in_pyproject() -> None:
+    assert _pinned_version("litellm")
+
+
+def test_neo4j_agent_memory_carrying_litellm_is_pinned_exactly() -> None:
+    req = next(r for r in _pyproject_deps() if r.name == "neo4j-agent-memory")
+    assert "litellm" in req.extras
+    assert _pinned_version("neo4j-agent-memory")
+
+
+def test_lock_holds_the_pinned_litellm_with_sha256_hashes() -> None:
+    pkg = _lock_package("litellm")
+    assert pkg["version"] == _pinned_version("litellm")
+    assert pkg["source"] == {"registry": "https://pypi.org/simple"}
+    hashes = _lock_hashes("litellm")
+    assert hashes, "uv.lock must record litellm's artifact hashes"
+    assert all(SHA256.match(h) for h in hashes), hashes
+
+
+def test_requirements_litellm_line_is_exact_and_hashed_like_the_lock() -> None:
+    entries = _requirements_entries()
+    assert "litellm" in entries, "requirements.txt must list litellm"
+    head, hashes = entries["litellm"]
+    assert head == f"litellm=={_pinned_version('litellm')}"
+    assert hashes == _lock_hashes("litellm")
+
+
+def test_every_requirement_is_exact_and_hashed() -> None:
+    # pip's --require-hashes refuses the whole file if any line lacks a hash.
+    entries = _requirements_entries()
+    assert entries
+    for name, (head, hashes) in entries.items():
+        specs = list(Requirement(head).specifier)
+        assert [s.operator for s in specs] == ["=="], f"{name}: {head}"
+        assert hashes, f"{name} has no --hash"
+        assert all(SHA256.match(h) for h in hashes), name
