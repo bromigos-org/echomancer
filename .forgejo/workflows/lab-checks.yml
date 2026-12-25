@@ -1,0 +1,154 @@
+name: Lab checks
+
+# What a change must pass on our own Git server (Forgejo) before it lands: lint, types, tests, the records on a real Neo4j, and the secret scan.
+# Forgejo reads this folder and none of .github/workflows; GitHub never reads this one.
+# The image is still built, scanned and released at GitHub, once main's copy arrives there.
+#
+# candidate/** is the commit that would land, and its run decides. A landing waits for each job
+# by name, and a skipped job doesn't count: never rename one, give one an `if:`, or use `paths:`.
+# No secret and no write.
+on:
+  push:
+    branches: ["agent/**", "builder/**", "candidate/**"]
+
+concurrency:
+  group: lab-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Lint types and tests
+    runs-on: lab-any
+    container:
+      image: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 20
+    steps:
+      # No action, so nothing of this comes from GitHub. The token is used for this fetch and kept nowhere.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          umask 022
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          auth="Authorization: Basic $(printf 'forge:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraHeader=$auth" fetch -q --no-tags "$FORGE_INTERNAL_URL/$REPO.git" "$REF" "+refs/heads/$MAIN:refs/remotes/origin/$MAIN"
+          git checkout -q --detach "$SHA" || { echo "::error::$SHA is not on $REF any more: this run tested nothing"; exit 1; }
+          git log -1 --format="%H $REF %s"
+          echo "BASE=$(git merge-base "origin/$MAIN" HEAD)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/uv" && "$RUNNER_TEMP/uv/bin/pip" install --quiet uv==0.14.0
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/uv/bin/uv" sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run basedpyright
+      - run: uv run pytest -q
+      # As GitHub's ci.yml asks; that every one of them pulls is tried there, no job here has Docker.
+      # The images of this file are not meant: these runners read Docker Hub through a cache of their own.
+      - name: No image from Docker Hub in GitHub's CI or the Dockerfile
+        run: |
+          bad=$(grep -HnE '^\s*(image|container):\s*[^$[:space:]]|^FROM\s' .github/workflows/*.yml Dockerfile \
+            | grep -vE '(image|container):\s*(ghcr\.io|public\.ecr\.aws|quay\.io)/|FROM\s+(ghcr\.io|public\.ecr\.aws|quay\.io)/' || true)
+          [ -z "$bad" ] || { echo "::error title=A Docker Hub image in CI::$bad (use public.ecr.aws/docker/library/<name>, the same digests)"; exit 1; }
+      - name: What it used
+        if: always()
+        run: grep -s . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events || true
+
+  records:
+    name: Records on Neo4j
+    runs-on: lab-any
+    container:
+      image: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    services:
+      neo4j:
+        # the version compose.yaml deploys, the same digest as in GitHub's ci.yml, there from Amazon's mirror
+        image: neo4j@sha256:c5fd91e41d44858ea678813fd53f8e60602e771a7656c502385247ffbcb0aec0
+        env:
+          NEO4J_AUTH: neo4j/ci-records-test
+          NEO4J_server_memory_heap_max__size: 768m
+          NEO4J_server_memory_pagecache_size: 128m
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p ci-records-test 'RETURN 1'"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 30
+    env:
+      ECHOMANCER_TEST_NEO4J_URI: bolt://neo4j:7687
+      ECHOMANCER_TEST_NEO4J_PASSWORD: ci-records-test
+    timeout-minutes: 20
+    steps:
+      # No action, so nothing of this comes from GitHub. The token is used for this fetch and kept nowhere.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          umask 022
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          auth="Authorization: Basic $(printf 'forge:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraHeader=$auth" fetch -q --no-tags "$FORGE_INTERNAL_URL/$REPO.git" "$REF" "+refs/heads/$MAIN:refs/remotes/origin/$MAIN"
+          git checkout -q --detach "$SHA" || { echo "::error::$SHA is not on $REF any more: this run tested nothing"; exit 1; }
+          git log -1 --format="%H $REF %s"
+          echo "BASE=$(git merge-base "origin/$MAIN" HEAD)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/uv" && "$RUNNER_TEMP/uv/bin/pip" install --quiet uv==0.14.0
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/uv/bin/uv" sync --locked
+      # A skip here would mean the database was not reached.
+      - name: Records and SDK schema on Neo4j
+        run: |
+          set -o pipefail
+          uv run pytest -q -rs tests/test_records_neo4j.py tests/test_sdk_schema_neo4j.py | tee pytest.log
+          if grep -q SKIPPED pytest.log; then echo "the Neo4j tests were skipped" >&2; exit 1; fi
+
+  leaks:
+    name: Secret scan
+    runs-on: lab-any
+    container:
+      image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    defaults:
+      run:
+        shell: sh
+    timeout-minutes: 10
+    steps:
+      # No action, so nothing of this comes from GitHub. The token is used for this fetch and kept nowhere.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          umask 022
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          auth="Authorization: Basic $(printf 'forge:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraHeader=$auth" fetch -q --no-tags "$FORGE_INTERNAL_URL/$REPO.git" "$REF" "+refs/heads/$MAIN:refs/remotes/origin/$MAIN"
+          git checkout -q --detach "$SHA" || { echo "::error::$SHA is not on $REF any more: this run tested nothing"; exit 1; }
+          git log -1 --format="%H $REF %s"
+          echo "BASE=$(git merge-base "origin/$MAIN" HEAD)" >> "$GITHUB_ENV"
+      # gitleaks, as GitHub's gitleaks.yml runs it: the commits this change adds, then the files as they are.
+      - name: Scan the commits, then the files
+        run: |
+          set -eu
+          range="$BASE..HEAD"
+          [ "$(git rev-parse HEAD)" != "$BASE" ] || range="-n 1 HEAD"
+          gitleaks git . --no-banner --redact=100 --config .gitleaks.toml --log-opts="$range"
+          gitleaks dir . --no-banner --redact=100 --config .gitleaks.toml
