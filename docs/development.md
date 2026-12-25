@@ -93,7 +93,8 @@ uv run pytest -q tests/test_litellm_hash_pin.py
 ```
 
 Run the same `uv export` after any change to `uv.lock` so `requirements.txt`
-stays current for pip users.
+stays current for pip users; under pytest the test file also re-runs that export
+offline and fails when `requirements.txt` differs from it.
 
 ## Running ECHOMANCER locally
 
