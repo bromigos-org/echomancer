@@ -80,7 +80,9 @@ silently, it is pinned in three places that must agree:
 - `requirements.txt`, exported from the lock, carries the same
   `--hash=sha256:` lines for `pip install --require-hashes -r requirements.txt`.
 
-`tests/test_litellm_hash_pin.py` fails when they drift. To move litellm to a
+`tests/test_litellm_hash_pin.py` fails when they drift. It uses only the
+standard library, so it also runs offline without a virtualenv:
+`python3 tests/test_litellm_hash_pin.py`. To move litellm to a
 new version, after reading its release notes:
 
 ```bash
