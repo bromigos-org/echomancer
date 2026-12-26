@@ -44,6 +44,23 @@ POST /v1/memories/import
 In Markdown, a bullet (`-`, `*`, `+`, `•`) or a number (`1.`, `2)`) starts a memory, an indented line
 continues it, and headings, rules and HTML comments are left out. A plain line is a memory too.
 
+## Over MCP
+
+With the MCP server on (`ECHOMANCER_MCP_ENABLED=true`), two tools do the same for an MCP client, in the
+JSON Lines formats only (`echomancer-jsonl`, the default, or `mcp-memory`; Markdown stays on HTTP). Like
+every MCP tool they work on the user's `mcp` scope, which the server builds itself
+([provider-surface.md](provider-surface.md#mcp-server)).
+
+- `memory_export(user_id, format="echomancer-jsonl", limit=1000)` returns the same fields as the HTTP export:
+  the JSON Lines document in `content`, with `media_type`, `count`, `total` and `truncated`.
+- `memory_import(content, user_id, format="echomancer-jsonl", source="mcp", dry_run=true)` takes a JSON Lines
+  string and answers like the HTTP import. It is a dry run unless `dry_run=false`, writes verbatim, marks each
+  memory (`import_source` defaults to `mcp`) and keeps the same limits. Text that is not the format's JSON
+  Lines is refused with a tool error, and nothing is written.
+
+The two surfaces share one implementation, so an export taken over MCP imports over HTTP and the other way
+round.
+
 ## The open standards, as of December 2026
 
 There is no agreed format for moving agent memory between tools yet. This is what each open effort defines,
