@@ -14,8 +14,8 @@ module speaks the ones that work today:
 - ``echomancer-jsonl``: ECHOMANCER's own, lossless: a header line, then one
   line per memory with its id, text, times and metadata.
 
-Parsing and rendering are pure functions; the routes in
-``routes/portability.py`` do the reads and writes.
+Parsing and rendering are pure functions; ``portability_ops.py`` does the
+reads and writes, for the HTTP routes and the MCP tools alike.
 """
 
 import json

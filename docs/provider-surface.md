@@ -331,13 +331,15 @@ The server is off by default. What it needs before it is switched on (MCP 2026-0
 
 - Official `mcp` Python SDK, streamable-HTTP transport, mounted in the FastAPI app at `/mcp`.
 - Feature-flagged by `ECHOMANCER_MCP_ENABLED` (default `false`); requires the same bearer token, enforced by an ASGI wrapper in front of the MCP transport. DNS-rebinding protection in the MCP transport is disabled because ECHOMANCER terminates auth itself and is meant to be served under the deployment's own hostname behind a reverse proxy.
-- Exactly six tools:
+- Exactly eight tools:
   - `add_memory(content, user_id, metadata?, infer=false)` - `infer=true` routes the content through the extraction-mode add as a user message.
   - `search_memory(query, user_id, limit=8)`
   - `get_context(query, user_id, max_items=8)` - wraps the existing combined memory-context assembly.
   - `list_memories(user_id, page=1)`
   - `delete_memory(memory_id, user_id)` - honors `ECHOMANCER_MEMORY_EDIT_ENABLED`.
   - `get_status()` - service readiness plus redacted backend diagnostics.
+  - `memory_export(user_id, format="echomancer-jsonl", limit=1000)` - the user's memories as one JSON Lines string in `content` ([portability.md](portability.md#over-mcp)).
+  - `memory_import(content, user_id, format="echomancer-jsonl", source="mcp", dry_run=true)` - a JSON Lines string back into the user's scope; a dry run unless `dry_run=false`.
 - No records tools: [typed records](#typed-records) are HTTP only. With `ECHOMANCER_RECORDS_ENABLED` on, `search_memory` and `get_context` carry the `mcp` space's matching records like any search or context call.
 - Tools construct the scope server-side: tenant from settings, `space_id="mcp"`, `agent_id` from `ECHOMANCER_MCP_AGENT_ID` (default `mcp-client`), `session_id="mcp:<user_id>"`, visibility `private_user`. The module stays thin; all logic lives in the backend layer shared with the HTTP routes.
 
