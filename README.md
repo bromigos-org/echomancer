@@ -267,6 +267,13 @@ extraction, the entity graph, adaptive routing and Chain-of-Note.
 | Privacy erasure | `POST /v1/scope/purge`, `/v1/scope/erase`, with the admin operator token, when `ECHOMANCER_SCOPE_PURGE_ENABLED=true` |
 | MCP | Streamable HTTP at `/mcp`, when `ECHOMANCER_MCP_ENABLED=true` |
 
+Use `memory_export` with a `user_id` to retrieve that user's memories as a
+JSON Lines string in `content`. Pass that string and the destination `user_id`
+to `memory_import` to preview what would be restored to that user's scope.
+Import defaults to a dry run. Set `dry_run=false` to write the memories.
+Both tools default to `echomancer-jsonl` and also accept `mcp-memory`.
+See [portability over MCP](docs/portability.md#over-mcp) for the tool arguments.
+
 `/health` and `/ready` need no token. Every other route needs
 `Authorization: Bearer <token>`. Operator routes need an operator token. The
 full schema is at `/docs` and `/openapi.json` on a running server. The
