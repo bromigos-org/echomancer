@@ -68,6 +68,34 @@ Each test writes under its own random tenant and deletes it afterwards.
 exercise features over the clean, code-default baseline; a test that needs a
 config sets `ECHOMANCER_CONFIG_FILE` itself.
 
+## Hash-pinned litellm
+
+litellm reaches the runtime through `neo4j-agent-memory[litellm]`, whose extra
+leaves it unversioned. To keep a new or tampered upload from being installed
+silently, it is pinned in three places that must agree:
+
+- `pyproject.toml` declares `litellm==<version>`, an exact pin with no range;
+- `uv.lock` records the sha256 of every litellm artifact, and `uv sync --locked`
+  (CI and the Docker image) refuses a download whose hash differs;
+- `requirements.txt`, exported from the lock, carries the same
+  `--hash=sha256:` lines for `pip install --require-hashes -r requirements.txt`.
+
+`tests/test_litellm_hash_pin.py` fails when they drift. It uses only the
+standard library, so it also runs offline without a virtualenv:
+`python3 tests/test_litellm_hash_pin.py`. To move litellm to a
+new version, after reading its release notes:
+
+```bash
+# edit the litellm==<version> line in pyproject.toml, then
+uv lock
+uv export --frozen --no-dev --no-emit-project --format requirements.txt -o requirements.txt
+uv run pytest -q tests/test_litellm_hash_pin.py
+```
+
+Run the same `uv export` after any change to `uv.lock` so `requirements.txt`
+stays current for pip users; under pytest the test file also re-runs that export
+offline and fails when `requirements.txt` differs from it.
+
 ## Running ECHOMANCER locally
 
 ECHOMANCER needs Neo4j and an OpenAI-compatible LLM + embedding endpoint. This
