@@ -12,8 +12,8 @@ dependencies = [
     # resolved; its sha256 hashes live in uv.lock and requirements.txt, and
     # tests/test_litellm_hash_pin.py keeps the three in step. Bumping it is a
     # deliberate step: docs/development.md, "Hash-pinned litellm".
-    "litellm==1.111.1",
-    "neo4j-agent-memory[litellm]==0.8.0",
+    "litellm==1.115.0",
+    "neo4j-agent-memory[litellm]==0.9.0",
     "neo4j>=5.28.0",
     "openai>=3.59.0",
     "orjson>=3.11.0",
