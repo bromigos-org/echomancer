@@ -548,7 +548,7 @@ requires-dist = [
     { name = "litellm", specifier = "==1.111.1" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "neo4j", specifier = ">=5.28.0" },
-    { name = "neo4j-agent-memory", extras = ["litellm"], specifier = "==0.8.0" },
+    { name = "neo4j-agent-memory", extras = ["litellm"], specifier = "==0.9.0" },
     { name = "openai", specifier = ">=3.59.0" },
     { name = "orjson", specifier = ">=3.11.0" },
     { name = "pydantic", specifier = ">=2.12.0" },
@@ -1349,7 +1349,7 @@ wheels = [
 
 [[package]]
 name = "neo4j-agent-memory"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "neo4j" },
@@ -1357,9 +1357,9 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/14/47/bcf31c29463923d26113ed5788029a7a1f48bb40b51b93f9b1830043fd93/neo4j_agent_memory-0.8.0.tar.gz", hash = "sha256:6e5c9c4bd7ac32e6688bb6fc1619d3c15b918b6777b122e135873f2a59ab09b2", size = 509463, upload-time = "2026-10-22T18:53:24.541Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ba/f6/05ac4b20d7277d5c87c3f15b1729e03a387e712f870984b8d77fdfc700b8/neo4j_agent_memory-0.9.0.tar.gz", hash = "sha256:f7a28970f22875a46b28ea870d7d692a26618382e7cbdd35f9be749223e47082", size = 598405, upload-time = "2026-12-16T00:53:30.555Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/13/170a3c9a97c2daf7d08c5a914f81e62d32cc414cb7db146116242d52e46b/neo4j_agent_memory-0.8.0-py3-none-any.whl", hash = "sha256:5ebe42298fd0380d7c5079817f39bf619efefbe474bc15fe1433801c1766482d", size = 600127, upload-time = "2026-10-22T18:53:22.988Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/36/0049a1dd9503c6ca6d3921bc8a311cb3c1caf69e2f4f8615553a9c6a8d82/neo4j_agent_memory-0.9.0-py3-none-any.whl", hash = "sha256:edca8f91eae02f6dd87e63a8d9c1432868db8a8be3793ea6c4c0a1373b5d8fcf", size = 701424, upload-time = "2026-12-16T00:53:29.054Z" },
 ]
 
 [package.optional-dependencies]
